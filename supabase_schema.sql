@@ -1,0 +1,240 @@
+-- ============================================================================
+-- SKEMA DATABASE SUPABASE (PostgreSQL + RLS + Storage)
+-- Aplikasi: LMS & E-Jurnal PKL SMK Ma'arif 1 Sendang Agung
+-- Jalankan seluruh skrip ini pada SQL Editor di Dashboard Supabase Anda.
+-- ============================================================================
+
+create extension if not exists "pgcrypto";
+
+-- 1. PROFILES (Admin, Guru, Siswa PKL)
+create table if not exists public.profiles (
+  id uuid primary key default gen_random_uuid(),
+  auth_user_id uuid unique references auth.users(id) on delete set null,
+  email text unique,
+  full_name text not null,
+  role text not null check (role in ('admin', 'guru', 'siswa')),
+  nip_nisn text not null,
+  kelas text,
+  jurusan text check (jurusan is null or jurusan in ('TKJ', 'MP')),
+  dudi_name text,
+  pembimbing_id uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+-- 2. SUBJECTS (Mata Pelajaran)
+create table if not exists public.subjects (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  kelas text not null,
+  teacher_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+-- 3. SCHEDULES (Jadwal KBM Daring PKL, Hari 1=Senin .. 6=Sabtu)
+create table if not exists public.schedules (
+  id uuid primary key default gen_random_uuid(),
+  subject_id uuid not null references public.subjects(id) on delete cascade,
+  kelas text not null,
+  day_of_week integer not null check (day_of_week between 1 and 6),
+  start_time time not null,
+  end_time time not null,
+  created_at timestamptz not null default now()
+);
+
+-- 4. LEARNING SESSIONS (Sesi KBM Daring & Absensi Mengajar Guru)
+create table if not exists public.learning_sessions (
+  id uuid primary key default gen_random_uuid(),
+  schedule_id uuid not null references public.schedules(id) on delete cascade,
+  teacher_id uuid not null references public.profiles(id) on delete cascade,
+  session_date date not null,
+  topic text not null,
+  material_text text not null default '',
+  material_url text,
+  task_instruction text not null default '',
+  task_deadline timestamptz,
+  teacher_checkin_at timestamptz not null default now(),
+  status text not null default 'open' check (status in ('open', 'closed')),
+  created_at timestamptz not null default now()
+);
+
+-- 5. STUDENT ATTENDANCES (Absensi Siswa per Sesi Jam Pelajaran)
+create table if not exists public.student_attendances (
+  id uuid primary key default gen_random_uuid(),
+  session_id uuid not null references public.learning_sessions(id) on delete cascade,
+  student_id uuid not null references public.profiles(id) on delete cascade,
+  checkin_at timestamptz not null default now(),
+  status text not null check (status in ('hadir', 'terlambat', 'izin', 'sakit', 'alpha')),
+  unique (session_id, student_id)
+);
+
+-- 6. TASK SUBMISSIONS (Pengumpulan & Penilaian Tugas KBM)
+create table if not exists public.task_submissions (
+  id uuid primary key default gen_random_uuid(),
+  session_id uuid not null references public.learning_sessions(id) on delete cascade,
+  student_id uuid not null references public.profiles(id) on delete cascade,
+  answer_text text not null default '',
+  attachment_url text,
+  score numeric(5, 2) check (score is null or (score >= 0 and score <= 100)),
+  feedback text,
+  submitted_at timestamptz not null default now(),
+  unique (session_id, student_id)
+);
+
+-- 7. PKL JOURNALS (Jurnal Harian PKL Periode 3 Bulan)
+create table if not exists public.pkl_journals (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid not null references public.profiles(id) on delete cascade,
+  journal_date date not null,
+  dudi_name text not null,
+  work_start time not null,
+  work_end time not null,
+  activity text not null,
+  photo_url text,
+  status text not null default 'pending' check (status in ('pending', 'approved', 'revision')),
+  mentor_note text,
+  created_at timestamptz not null default now()
+);
+
+-- 8. SCHOOL SETTINGS (Identitas Kop Surat, Kepala Sekolah & Periode PKL)
+create table if not exists public.school_settings (
+  id uuid primary key default gen_random_uuid(),
+  school_name text not null default 'SMK Ma''arif 1 Sendang Agung',
+  foundation_name text not null default 'LEMBAGA PENDIDIKAN MA''ARIF NU LAMPUNG TENGAH',
+  address text not null default 'Jl. Pendidikan No. 12, Sendang Agung, Kab. Lampung Tengah, Lampung 34174',
+  headmaster_name text not null default 'Drs. H. Ahmad Fauzi, M.Pd.',
+  headmaster_nip text not null default '19680514 199403 1 006',
+  pkl_start_date date not null,
+  pkl_end_date date not null,
+  logo_url text,
+  late_tolerance_minutes integer not null default 15,
+  updated_at timestamptz not null default now()
+);
+
+-- Indeks untuk performa query laporan & dashboard
+create index if not exists idx_schedules_kelas_day on public.schedules (kelas, day_of_week);
+create index if not exists idx_sessions_date on public.learning_sessions (session_date);
+create index if not exists idx_attendances_session on public.student_attendances (session_id);
+create index if not exists idx_journals_student_date on public.pkl_journals (student_id, journal_date);
+
+-- ============================================================================
+-- ROW LEVEL SECURITY (RLS) DASAR
+-- ============================================================================
+alter table public.profiles enable row level security;
+alter table public.subjects enable row level security;
+alter table public.schedules enable row level security;
+alter table public.learning_sessions enable row level security;
+alter table public.student_attendances enable row level security;
+alter table public.task_submissions enable row level security;
+alter table public.pkl_journals enable row level security;
+alter table public.school_settings enable row level security;
+
+-- Helper fungsi cek role pengguna aktif
+create or replace function public.current_user_role()
+returns text language sql stable security definer as $$
+  select role from public.profiles where auth_user_id = auth.uid() limit 1;
+$$;
+
+create or replace function public.current_profile_id()
+returns uuid language sql stable security definer as $$
+  select id from public.profiles where auth_user_id = auth.uid() limit 1;
+$$;
+
+-- Kebijakan baca dasar bagi pengguna terautentikasi
+create policy "Authenticated users read school_settings"
+  on public.school_settings for select to authenticated using (true);
+
+create policy "Admin manages school_settings"
+  on public.school_settings for all to authenticated
+  using (public.current_user_role() = 'admin')
+  with check (public.current_user_role() = 'admin');
+
+create policy "Authenticated users read profiles"
+  on public.profiles for select to authenticated using (true);
+
+create policy "Admin manages profiles"
+  on public.profiles for all to authenticated
+  using (public.current_user_role() = 'admin')
+  with check (public.current_user_role() = 'admin');
+
+create policy "Authenticated users read subjects"
+  on public.subjects for select to authenticated using (true);
+
+create policy "Admin manages subjects"
+  on public.subjects for all to authenticated
+  using (public.current_user_role() = 'admin')
+  with check (public.current_user_role() = 'admin');
+
+create policy "Authenticated users read schedules"
+  on public.schedules for select to authenticated using (true);
+
+create policy "Admin manages schedules"
+  on public.schedules for all to authenticated
+  using (public.current_user_role() = 'admin')
+  with check (public.current_user_role() = 'admin');
+
+create policy "Authenticated users read learning_sessions"
+  on public.learning_sessions for select to authenticated using (true);
+
+create policy "Guru and Admin manage learning_sessions"
+  on public.learning_sessions for all to authenticated
+  using (public.current_user_role() in ('admin', 'guru'))
+  with check (public.current_user_role() in ('admin', 'guru'));
+
+create policy "Authenticated users read student_attendances"
+  on public.student_attendances for select to authenticated using (true);
+
+create policy "Siswa inserts own attendance"
+  on public.student_attendances for insert to authenticated
+  with check (student_id = public.current_profile_id());
+
+create policy "Guru and Admin manage student_attendances"
+  on public.student_attendances for all to authenticated
+  using (public.current_user_role() in ('admin', 'guru'))
+  with check (public.current_user_role() in ('admin', 'guru'));
+
+create policy "Authenticated users read task_submissions"
+  on public.task_submissions for select to authenticated using (true);
+
+create policy "Siswa submits own task"
+  on public.task_submissions for insert to authenticated
+  with check (student_id = public.current_profile_id());
+
+create policy "Siswa updates own ungraded task"
+  on public.task_submissions for update to authenticated
+  using (student_id = public.current_profile_id() and score is null);
+
+create policy "Guru and Admin grade task_submissions"
+  on public.task_submissions for all to authenticated
+  using (public.current_user_role() in ('admin', 'guru'))
+  with check (public.current_user_role() in ('admin', 'guru'));
+
+create policy "Authenticated users read pkl_journals"
+  on public.pkl_journals for select to authenticated using (true);
+
+create policy "Siswa manages own pkl_journals"
+  on public.pkl_journals for insert to authenticated
+  with check (student_id = public.current_profile_id());
+
+create policy "Siswa edits own pending or revision journal"
+  on public.pkl_journals for update to authenticated
+  using (student_id = public.current_profile_id() and status in ('pending', 'revision'));
+
+create policy "Guru and Admin validate pkl_journals"
+  on public.pkl_journals for update to authenticated
+  using (public.current_user_role() in ('admin', 'guru'));
+
+-- ============================================================================
+-- STORAGE BUCKETS (Foto Jurnal PKL & Lampiran Materi/Tugas)
+-- ============================================================================
+insert into storage.buckets (id, name, public)
+values
+  ('pkl-photos', 'pkl-photos', true),
+  ('lms-materials', 'lms-materials', true)
+on conflict (id) do nothing;
+
+create policy "Public read pkl-photos"
+  on storage.objects for select using (bucket_id in ('pkl-photos', 'lms-materials'));
+
+create policy "Authenticated upload files"
+  on storage.objects for insert to authenticated
+  with check (bucket_id in ('pkl-photos', 'lms-materials'));

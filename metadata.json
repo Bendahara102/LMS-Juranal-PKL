@@ -1,0 +1,6 @@
+{
+  "name": "LMS & E-Jurnal PKL SMK Ma'arif 1 Sendang Agung",
+  "description": "Aplikasi LMS KBM Daring dan Monitoring E-Jurnal PKL 3 Bulan SMK Ma'arif 1 Sendang Agung dengan absensi berbasis jam pelajaran WIB, validasi jurnal pembimbing, dan ekspor laporan resmi PDF & Excel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
