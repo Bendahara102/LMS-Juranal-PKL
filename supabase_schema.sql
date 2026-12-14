@@ -129,6 +129,20 @@ create index if not exists idx_sessions_date on public.learning_sessions (sessio
 create index if not exists idx_attendances_session on public.student_attendances (session_id);
 create index if not exists idx_journals_student_date on public.pkl_journals (student_id, journal_date);
 
+-- Data awal pengaturan sekolah (Periode PKL 3 Bulan)
+insert into public.school_settings (id, pkl_start_date, pkl_end_date)
+values ('00000000-0000-4000-8000-000000000001', current_date, (current_date + interval '90 days')::date)
+on conflict (id) do nothing;
+
+-- ============================================================================
+-- HAK AKSES TABEL POSTGRESQL (WAJIB agar tidak muncul error 42501 permission denied)
+-- ============================================================================
+grant usage on schema public to anon, authenticated;
+grant select on public.school_settings to anon;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;
+
 -- ============================================================================
 -- ROW LEVEL SECURITY (RLS) DASAR
 -- ============================================================================
@@ -142,18 +156,33 @@ alter table public.task_submissions enable row level security;
 alter table public.pkl_journals enable row level security;
 alter table public.school_settings enable row level security;
 
--- Helper fungsi cek role pengguna aktif
+-- Helper fungsi cek role & profil aktif (mencocokkan auth_user_id ATAU email akun Auth)
 create or replace function public.current_user_role()
-returns text language sql stable security definer as $$
-  select role from public.profiles where auth_user_id = auth.uid() limit 1;
+returns text language sql stable security definer set search_path = public as $$
+  select role
+  from public.profiles
+  where auth_user_id = auth.uid()
+     or (email is not null and lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')))
+  limit 1;
 $$;
 
 create or replace function public.current_profile_id()
-returns uuid language sql stable security definer as $$
-  select id from public.profiles where auth_user_id = auth.uid() limit 1;
+returns uuid language sql stable security definer set search_path = public as $$
+  select id
+  from public.profiles
+  where auth_user_id = auth.uid()
+     or (email is not null and lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')))
+  limit 1;
 $$;
 
+grant execute on function public.current_user_role() to authenticated;
+grant execute on function public.current_profile_id() to authenticated;
+
 -- Kebijakan baca & tulis dasar (idempoten agar aman dijalankan ulang)
+drop policy if exists "Anon reads school_settings" on public.school_settings;
+create policy "Anon reads school_settings"
+  on public.school_settings for select to anon using (true);
+
 drop policy if exists "Authenticated users read school_settings" on public.school_settings;
 create policy "Authenticated users read school_settings"
   on public.school_settings for select to authenticated using (true);

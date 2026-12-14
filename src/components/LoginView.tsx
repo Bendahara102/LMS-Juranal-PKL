@@ -1,5 +1,13 @@
 import React, { useState } from 'react';
-import { ArrowRight, BookOpen, Database, ShieldCheck, UserCheck } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  BookOpen,
+  Database,
+  ShieldCheck,
+  UserCheck,
+  X,
+} from 'lucide-react';
 import { useLms } from '../context/LmsContext';
 import { SchoolLogo } from './SchoolLogo';
 import { formatDateId } from '../utils/wibTime';
@@ -7,16 +15,29 @@ import { SupabaseSetupModal } from './SupabaseSetupModal';
 import { AppFooter } from './AppFooter';
 
 export function LoginView() {
-  const { data, connectionStatus, showDemoControls, loginDemoAsRole, loginWithEmail } = useLms();
+  const {
+    data,
+    connectionStatus,
+    showDemoControls,
+    loginDemoAsRole,
+    loginWithEmail,
+    toasts,
+    dismissToast,
+  } = useLms();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setLoginError(null);
     setSubmitting(true);
-    await loginWithEmail(email, password);
+    const res = await loginWithEmail(email, password);
+    if (!res.ok && res.error) {
+      setLoginError(res.error);
+    }
     setSubmitting(false);
   };
 
@@ -226,6 +247,16 @@ export function LoginView() {
               />
             </div>
 
+            {loginError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs leading-relaxed"
+              >
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{loginError}</span>
+              </div>
+            )}
+
             <button
               type="submit"
               disabled={submitting}
@@ -237,6 +268,36 @@ export function LoginView() {
           <AppFooter className="mt-4 rounded-xl border border-violet-200/70" />
         </div>
       </main>
+
+      {toasts.length > 0 && (
+        <div
+          aria-live="polite"
+          className="pointer-events-none fixed bottom-5 right-4 z-50 flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)]"
+        >
+          {toasts.map((toast) => (
+            <div
+              key={toast.id}
+              className={`pointer-events-auto px-3.5 py-2.5 rounded-xl shadow-lg border text-xs font-medium flex items-center justify-between gap-3 ${
+                toast.type === 'error'
+                  ? 'bg-rose-950 text-white border-rose-800'
+                  : toast.type === 'info'
+                  ? 'bg-[#0F172A] text-white border-slate-700'
+                  : 'bg-[#0F172A] text-white border-[#D97706]/60'
+              }`}
+            >
+              <span className="leading-snug">{toast.message}</span>
+              <button
+                type="button"
+                onClick={() => dismissToast(toast.id)}
+                aria-label="Tutup notifikasi"
+                className="text-slate-400 hover:text-white shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
 
       <SupabaseSetupModal open={setupOpen} onClose={() => setSetupOpen(false)} />
     </div>

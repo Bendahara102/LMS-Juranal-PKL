@@ -69,7 +69,10 @@ interface LmsContextValue {
   refreshConnectionStatus: () => Promise<ConnectionCheckResult>;
   refreshDataFromSupabase: (showToast?: boolean) => Promise<boolean>;
   loginDemoAsRole: (role: UserRole, profileId?: string) => void;
-  loginWithEmail: (email: string, password: string) => Promise<boolean>;
+  loginWithEmail: (
+    email: string,
+    password: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   logout: () => Promise<void>;
   resetDemoData: () => void;
 
@@ -302,20 +305,57 @@ export function LmsProvider({ children }: { children: React.ReactNode }) {
     if (!supabase || !isSupabaseConfigured) return;
 
     void (async () => {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const authUser = sessionData.session?.user;
+
       const ok = await refreshDataFromSupabase(false);
-      if (ok && supabase) {
-        const { data: sessionData } = await supabase.auth.getSession();
-        const authUser = sessionData.session?.user;
-        if (authUser) {
-          const { data: profileRow } = await supabase
-            .from('profiles')
-            .select('id')
-            .or(`auth_user_id.eq.${authUser.id},email.eq.${authUser.email ?? ''}`)
-            .limit(1)
-            .maybeSingle();
-          if (profileRow?.id) {
-            setCurrentUserId(String(profileRow.id));
-          }
+      if (ok && authUser && supabase) {
+        const { data: profileRow } = await supabase
+          .from('profiles')
+          .select('id')
+          .or(`auth_user_id.eq.${authUser.id},email.ilike.${authUser.email ?? ''}`)
+          .limit(1)
+          .maybeSingle();
+        if (profileRow?.id) {
+          setCurrentUserId(String(profileRow.id));
+        }
+      } else if (!ok && supabase) {
+        // Even if authenticated-only tables reject anonymous GET before sign-in,
+        // try reading public school_settings so letterhead & PKL period load cleanly.
+        const { data: settingsRow, error: settingsErr } = await supabase
+          .from('school_settings')
+          .select('*')
+          .limit(1)
+          .maybeSingle();
+        if (!settingsErr && settingsRow) {
+          setData((prev) => ({
+            ...prev,
+            schoolSettings: {
+              ...prev.schoolSettings,
+              id: String(settingsRow.id ?? prev.schoolSettings.id),
+              school_name: String(settingsRow.school_name ?? prev.schoolSettings.school_name),
+              foundation_name: String(
+                settingsRow.foundation_name ?? prev.schoolSettings.foundation_name
+              ),
+              address: String(settingsRow.address ?? prev.schoolSettings.address),
+              headmaster_name: String(
+                settingsRow.headmaster_name ?? prev.schoolSettings.headmaster_name
+              ),
+              headmaster_nip: String(
+                settingsRow.headmaster_nip ?? prev.schoolSettings.headmaster_nip
+              ),
+              pkl_start_date: String(
+                settingsRow.pkl_start_date ?? prev.schoolSettings.pkl_start_date
+              ).slice(0, 10),
+              pkl_end_date: String(
+                settingsRow.pkl_end_date ?? prev.schoolSettings.pkl_end_date
+              ).slice(0, 10),
+              logo_url: String(settingsRow.logo_url ?? prev.schoolSettings.logo_url),
+              late_tolerance_minutes: Number(
+                settingsRow.late_tolerance_minutes ?? prev.schoolSettings.late_tolerance_minutes
+              ),
+            },
+          }));
         }
       }
     })();
@@ -407,11 +447,15 @@ export function LmsProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const loginWithEmail = async (email: string, password: string): Promise<boolean> => {
+  const loginWithEmail = async (
+    email: string,
+    password: string
+  ): Promise<{ ok: boolean; error?: string }> => {
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !password.trim()) {
-      notify('Masukkan email dan kata sandi terlebih dahulu.', 'error');
-      return false;
+      const msg = 'Masukkan email dan kata sandi terlebih dahulu.';
+      notify(msg, 'error');
+      return { ok: false, error: msg };
     }
 
     if (supabase && isSupabaseConfigured) {
@@ -420,23 +464,38 @@ export function LmsProvider({ children }: { children: React.ReactNode }) {
         password,
       });
       if (error) {
-        notify(`Login Supabase gagal: ${error.message}`, 'error');
-        return false;
+        let friendly = `Login Supabase gagal: ${error.message}`;
+        if (/invalid login credentials/i.test(error.message)) {
+          friendly =
+            'Email atau kata sandi salah, atau akun belum dibuat di Supabase (Authentication → Users).';
+        } else if (/email not confirmed/i.test(error.message)) {
+          friendly =
+            'Email belum dikonfirmasi di Supabase Auth. Aktifkan "Auto Confirm User" pada menu Authentication → Users.';
+        }
+        notify(friendly, 'error');
+        return { ok: false, error: friendly };
       }
 
       // Immediately pull fresh live tables (GET) from Supabase after login
       const hydrated = await fetchAllLmsDataFromSupabase(supabase, data.schoolSettings);
-      let activeProfiles = data.profiles;
-      if (hydrated.ok && hydrated.data) {
-        setConnectionStatus({
-          connected: true,
-          mode: 'supabase',
-          message: 'Terautentikasi melalui Supabase Auth & tersinkronisasi dengan database.',
-          checkedAt: new Date().toISOString(),
-        });
-        setData(hydrated.data);
-        activeProfiles = hydrated.data.profiles;
+      if (!hydrated.ok || !hydrated.data) {
+        const errText = hydrated.error ?? 'Gagal membaca tabel database Supabase.';
+        const isPermDenied = /permission denied|42501/i.test(errText);
+        const msg = isPermDenied
+          ? `Login Auth berhasil, tetapi akses tabel ditolak PostgreSQL (${errText}). Jalankan perintah GRANT terbaru di SQL Editor Supabase.`
+          : `Login Auth berhasil, tetapi gagal menarik tabel database: ${errText}`;
+        notify(msg, 'error');
+        return { ok: false, error: msg };
       }
+
+      setConnectionStatus({
+        connected: true,
+        mode: 'supabase',
+        message: 'Terautentikasi melalui Supabase Auth & tersinkronisasi dengan database.',
+        checkedAt: new Date().toISOString(),
+      });
+      setData(hydrated.data);
+      const activeProfiles = hydrated.data.profiles;
 
       const authUserId = authData.user?.id;
       let matched = activeProfiles.find((p) => p.email.toLowerCase() === cleanEmail);
@@ -453,41 +512,38 @@ export function LmsProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      if (matched) {
-        setCurrentUserId(matched.id);
-        notify(
-          `Berhasil masuk via Supabase Auth sebagai ${matched.full_name} (${matched.role.toUpperCase()}).`,
-          'success'
-        );
-      } else {
-        setCurrentUserId(activeProfiles[0]?.id ?? null);
-        notify(
-          'Berhasil masuk via Supabase Auth. Pastikan baris profil Anda terdaftar di tabel public.profiles.',
-          'info'
-        );
+      if (!matched) {
+        const uidInfo = authUserId ? ` (UID: ${authUserId})` : '';
+        const msg = `Akun ${cleanEmail}${uidInfo} berhasil login di Supabase Auth, tetapi belum terdaftar di tabel public.profiles. Tambahkan baris profil pada SQL Editor Supabase.`;
+        notify(msg, 'error');
+        return { ok: false, error: msg };
       }
-      return true;
+
+      setCurrentUserId(matched.id);
+      notify(
+        `Berhasil masuk via Supabase Auth sebagai ${matched.full_name} (${matched.role.toUpperCase()}).`,
+        'success'
+      );
+      return { ok: true };
     }
 
     if (!showDemoControls) {
-      notify(
-        'Koneksi Supabase (VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY) belum dikonfigurasi pada server.',
-        'error'
-      );
-      return false;
+      const msg =
+        'Koneksi Supabase (VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY) belum dikonfigurasi pada server.';
+      notify(msg, 'error');
+      return { ok: false, error: msg };
     }
 
     const matched = data.profiles.find((p) => p.email.toLowerCase() === cleanEmail);
     if (!matched) {
-      notify(
-        'Email tidak ditemukan pada data Demo. Gunakan tombol Akses Cepat Demo di bawah atau masukkan email akun terdaftar.',
-        'error'
-      );
-      return false;
+      const msg =
+        'Email tidak ditemukan pada data Demo. Gunakan tombol Akses Cepat Demo di bawah atau masukkan email akun terdaftar.';
+      notify(msg, 'error');
+      return { ok: false, error: msg };
     }
     setCurrentUserId(matched.id);
     notify(`Selamat datang, ${matched.full_name}`, 'success');
-    return true;
+    return { ok: true };
   };
 
   const logout = async () => {
