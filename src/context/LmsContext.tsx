@@ -23,6 +23,7 @@ import {
 import {
   isSupabaseConfigured,
   supabase,
+  supabaseConfigStatus,
   testSupabaseConnection,
   type ConnectionCheckResult,
 } from '../lib/supabaseClient';
@@ -528,8 +529,15 @@ export function LmsProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (!showDemoControls) {
-      const msg =
-        'Koneksi Supabase (VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY) belum dikonfigurasi pada server.';
+      const missingParts = [
+        !supabaseConfigStatus.hasUrl && 'VITE_SUPABASE_URL',
+        !supabaseConfigStatus.hasKey && 'VITE_SUPABASE_ANON_KEY',
+      ].filter(Boolean);
+      const missingLabel =
+        missingParts.length > 0
+          ? missingParts.join(' & ')
+          : 'VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY';
+      const msg = `Koneksi Supabase (${missingLabel}) belum terbaca pada build server. Pastikan variabel tersebut sudah diisi di Environment Variables hosting (Vercel/Netlify/GitHub) lalu lakukan Redeploy/Build ulang.`;
       notify(msg, 'error');
       return { ok: false, error: msg };
     }

@@ -2,10 +2,59 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 
-export default defineConfig(() => {
+function stripQuotes(value: string | undefined): string {
+  if (!value) return '';
+  return value.trim().replace(/^["']+|["']+$/g, '').trim();
+}
+
+function firstNonEmpty(...values: Array<string | undefined>): string {
+  for (const v of values) {
+    const clean = stripQuotes(v);
+    if (clean) return clean;
+  }
+  return '';
+}
+
+export default defineConfig(({mode}) => {
+  const env = loadEnv(mode, process.cwd(), '');
+
+  // Support standard Vite, Supabase Dashboard Publishable Key, and Vercel/Netlify Integration names
+  // Strictly public browser credentials only — never private service-role keys.
+  const resolvedSupabaseUrl = firstNonEmpty(
+    env.VITE_SUPABASE_URL,
+    process.env.VITE_SUPABASE_URL,
+    env.NEXT_PUBLIC_SUPABASE_URL,
+    process.env.NEXT_PUBLIC_SUPABASE_URL,
+    env.SUPABASE_URL,
+    process.env.SUPABASE_URL
+  );
+
+  const resolvedSupabaseAnonKey = firstNonEmpty(
+    env.VITE_SUPABASE_ANON_KEY,
+    process.env.VITE_SUPABASE_ANON_KEY,
+    env.VITE_SUPABASE_PUBLISHABLE_KEY,
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+    env.VITE_SUPABASE_PUBLISHABLE_DEFAULT_KEY,
+    process.env.VITE_SUPABASE_PUBLISHABLE_DEFAULT_KEY,
+    env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+    env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY,
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY,
+    env.SUPABASE_ANON_KEY,
+    process.env.SUPABASE_ANON_KEY,
+    env.SUPABASE_PUBLISHABLE_KEY,
+    process.env.SUPABASE_PUBLISHABLE_KEY
+  );
+
   return {
+    define: {
+      __SUPABASE_URL__: JSON.stringify(resolvedSupabaseUrl),
+      __SUPABASE_ANON_KEY__: JSON.stringify(resolvedSupabaseAnonKey),
+    },
     plugins: [
       react(),
       tailwindcss(),

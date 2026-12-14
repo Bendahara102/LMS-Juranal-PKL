@@ -16,6 +16,7 @@ import {
   buildStorageObjectPath,
   createInMemoryAuthStorage,
   formatUploadFeedback,
+  resolveSupabaseCredentials,
   SUPABASE_STORAGE_BUCKET,
 } from '../lib/supabaseClient';
 import {
@@ -261,5 +262,46 @@ test('Demo mode automatically disappears in production/GitHub builds and when Su
   assert.equal(isInitialDemoAllowed({ isProd: false }), true);
   assert.equal(resolveDemoEnabled({ isProd: false, supabaseConnected: false }), true);
 });
+
+test('resolveSupabaseCredentials supports Vite, Publishable Key, Vercel/Netlify aliases, and strips quotes', () => {
+  // Quoted values pasted from .env.example into hosting UI
+  const quoted = resolveSupabaseCredentials({
+    VITE_SUPABASE_URL: '"https://demo-proj.supabase.co/"',
+    VITE_SUPABASE_ANON_KEY: '"eyJhbGciOiJIUzI1NiJ9.token"',
+  });
+  assert.equal(quoted.isConfigured, true);
+  assert.equal(quoted.url, 'https://demo-proj.supabase.co');
+  assert.equal(quoted.anonKey, 'eyJhbGciOiJIUzI1NiJ9.token');
+
+  // New Supabase Dashboard publishable key + bare domain without https://
+  const publishable = resolveSupabaseCredentials({
+    VITE_SUPABASE_URL: 'demo-proj.supabase.co',
+    VITE_SUPABASE_PUBLISHABLE_DEFAULT_KEY: 'sb_publishable_abc123',
+  });
+  assert.equal(publishable.isConfigured, true);
+  assert.equal(publishable.url, 'https://demo-proj.supabase.co');
+  assert.equal(publishable.anonKey, 'sb_publishable_abc123');
+
+  // Vercel Supabase Integration aliases via Vite define fallback
+  const vercelFallback = resolveSupabaseCredentials(
+    {},
+    {
+      url: 'https://vercel-proj.supabase.co',
+      anonKey: 'eyJ.vercel.key',
+    }
+  );
+  assert.equal(vercelFallback.isConfigured, true);
+  assert.equal(vercelFallback.url, 'https://vercel-proj.supabase.co');
+
+  // Placeholders must be rejected cleanly
+  const placeholder = resolveSupabaseCredentials({
+    VITE_SUPABASE_URL: 'https://YOUR_PROJECT_REF.supabase.co',
+    VITE_SUPABASE_ANON_KEY: 'YOUR_SUPABASE_ANON_KEY',
+  });
+  assert.equal(placeholder.isConfigured, false);
+  assert.equal(placeholder.hasUrl, false);
+  assert.equal(placeholder.hasKey, false);
+});
+
 
 

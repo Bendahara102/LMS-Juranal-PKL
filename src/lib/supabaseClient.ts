@@ -1,20 +1,99 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { compressImageFile, formatFileSize } from '../utils/imageCompression';
 
+declare const __SUPABASE_URL__: string | undefined;
+declare const __SUPABASE_ANON_KEY__: string | undefined;
+
 export const SUPABASE_STORAGE_BUCKET = 'pkl-uploads';
 
 export type UploadFolder = 'journals' | 'materials' | 'submissions' | 'branding';
 
-const supabaseUrl = (import.meta.env?.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
-const supabaseAnonKey =
-  (import.meta.env?.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || '';
+export interface ResolvedSupabaseCredentials {
+  url: string;
+  anonKey: string;
+  hasUrl: boolean;
+  hasKey: boolean;
+  isConfigured: boolean;
+}
 
-export const isSupabaseConfigured = Boolean(
-  supabaseUrl &&
-    supabaseAnonKey &&
-    supabaseUrl.startsWith('http') &&
-    !supabaseUrl.includes('YOUR_SUPABASE')
+function cleanEnvValue(raw: string | undefined | null): string {
+  if (!raw) return '';
+  return String(raw).trim().replace(/^["']+|["']+$/g, '').trim();
+}
+
+function normalizeSupabaseUrl(raw: string): string {
+  const cleaned = cleanEnvValue(raw);
+  if (!cleaned) return '';
+  if (/YOUR_SUPABASE|YOUR_PROJECT_REF/i.test(cleaned)) return '';
+  if (/^https?:\/\//i.test(cleaned)) return cleaned.replace(/\/+$/, '');
+  if (/^[a-z0-9.-]+\.[a-z]{2,}/i.test(cleaned)) {
+    return `https://${cleaned.replace(/\/+$/, '')}`;
+  }
+  return '';
+}
+
+function normalizeSupabaseKey(raw: string): string {
+  const cleaned = cleanEnvValue(raw);
+  if (!cleaned) return '';
+  if (/YOUR_SUPABASE|YOUR_ANON_KEY/i.test(cleaned)) return '';
+  return cleaned;
+}
+
+/**
+ * Resolves public Supabase URL and anon/publishable key across standard Vite,
+ * Supabase Dashboard Publishable Key, and Vercel/Netlify Marketplace Integration names.
+ */
+export function resolveSupabaseCredentials(
+  envRecord: Record<string, string | undefined>,
+  fallbackDefined?: { url?: string; anonKey?: string }
+): ResolvedSupabaseCredentials {
+  const urlCandidates = [
+    envRecord.VITE_SUPABASE_URL,
+    envRecord.NEXT_PUBLIC_SUPABASE_URL,
+    envRecord.SUPABASE_URL,
+    fallbackDefined?.url,
+  ];
+  const keyCandidates = [
+    envRecord.VITE_SUPABASE_ANON_KEY,
+    envRecord.VITE_SUPABASE_PUBLISHABLE_KEY,
+    envRecord.VITE_SUPABASE_PUBLISHABLE_DEFAULT_KEY,
+    envRecord.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    envRecord.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+    envRecord.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY,
+    envRecord.SUPABASE_ANON_KEY,
+    envRecord.SUPABASE_PUBLISHABLE_KEY,
+    fallbackDefined?.anonKey,
+  ];
+
+  const url = urlCandidates.map((v) => normalizeSupabaseUrl(v ?? '')).find(Boolean) ?? '';
+  const anonKey = keyCandidates.map((v) => normalizeSupabaseKey(v ?? '')).find(Boolean) ?? '';
+
+  return {
+    url,
+    anonKey,
+    hasUrl: Boolean(url),
+    hasKey: Boolean(anonKey),
+    isConfigured: Boolean(url && anonKey),
+  };
+}
+
+const resolvedCredentials = resolveSupabaseCredentials(
+  (import.meta.env ?? {}) as Record<string, string | undefined>,
+  {
+    url: typeof __SUPABASE_URL__ !== 'undefined' ? __SUPABASE_URL__ : '',
+    anonKey: typeof __SUPABASE_ANON_KEY__ !== 'undefined' ? __SUPABASE_ANON_KEY__ : '',
+  }
 );
+
+const supabaseUrl = resolvedCredentials.url;
+const supabaseAnonKey = resolvedCredentials.anonKey;
+
+export const supabaseConfigStatus = {
+  hasUrl: resolvedCredentials.hasUrl,
+  hasKey: resolvedCredentials.hasKey,
+};
+
+export const isSupabaseConfigured = resolvedCredentials.isConfigured;
 
 /**
  * Pure in-memory storage adapter for Supabase Auth so zero data is ever read from
