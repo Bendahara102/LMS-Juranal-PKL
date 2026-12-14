@@ -7,7 +7,7 @@ import { SupabaseSetupModal } from './SupabaseSetupModal';
 import { AppFooter } from './AppFooter';
 
 export function LoginView() {
-  const { data, connectionStatus, loginDemoAsRole, loginWithEmail } = useLms();
+  const { data, connectionStatus, showDemoControls, loginDemoAsRole, loginWithEmail } = useLms();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -75,7 +75,11 @@ export function LoginView() {
             className="inline-flex items-center gap-1.5 text-[#F59E0B] hover:text-amber-300 font-medium whitespace-nowrap shrink-0"
           >
             <Database className="w-3.5 h-3.5" aria-hidden="true" />
-            {connectionStatus.connected ? 'Supabase Terhubung' : 'Mode Demo · Setup Supabase'}
+            {connectionStatus.connected
+              ? 'Supabase Terhubung'
+              : showDemoControls
+              ? 'Mode Demo · Setup Supabase'
+              : 'Pengaturan Database'}
           </button>
         </div>
       </div>
@@ -88,101 +92,105 @@ export function LoginView() {
               Masuk ke Portal Sekolah
             </h2>
             <p className="text-sm text-slate-600">
-              Gunakan akun sekolah Anda atau uji langsung peran melalui Mode Demo di bawah.
+              {showDemoControls
+                ? 'Gunakan akun sekolah Anda atau uji langsung peran melalui Mode Demo di bawah.'
+                : 'Masuk menggunakan akun email dan kata sandi resmi sekolah Anda.'}
             </p>
           </div>
 
-          {/* Demo Role Direct Entry */}
-          <section className="space-y-3" aria-labelledby="demo-role-heading">
-            <div className="flex items-center justify-between">
-              <h3 id="demo-role-heading" className="text-xs font-semibold text-slate-600">
-                Akses Cepat Mode Demo / Preview
-              </h3>
-              <span className="text-xs text-slate-500">
-                {connectionStatus.connected ? 'Supabase Aktif' : 'Data Lokal Tersimpan'}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2.5">
-              <button
-                type="button"
-                onClick={() => loginDemoAsRole('admin')}
-                className="group w-full text-left p-4 rounded-xl bg-white border border-violet-200/80 hover:border-[#1E3A8A] transition-colors flex items-center justify-between gap-4"
-              >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-10 h-10 rounded-lg bg-[#0F172A] text-[#F59E0B] flex items-center justify-center shrink-0">
-                    <ShieldCheck className="w-5 h-5" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-[#0F172A]">
-                      Admin (Kurikulum / Pokja PKL)
-                    </div>
-                    <div className="text-xs text-slate-500 truncate">
-                      Manajemen User, Jadwal, DUDI, Kop Surat &amp; Rekap Global
-                    </div>
-                  </div>
+          {/* Demo Role Direct Entry — automatically hidden on GitHub/production builds or live Supabase */}
+          {showDemoControls && (
+            <>
+              <section className="space-y-3" aria-labelledby="demo-role-heading">
+                <div className="flex items-center justify-between">
+                  <h3 id="demo-role-heading" className="text-xs font-semibold text-slate-600">
+                    Akses Cepat Mode Demo / Preview
+                  </h3>
+                  <span className="text-xs text-slate-500">Preview Sementara</span>
                 </div>
-                <ArrowRight
-                  className="w-4 h-4 text-slate-400 group-hover:text-[#1E3A8A] shrink-0"
-                  aria-hidden="true"
-                />
-              </button>
 
-              <button
-                type="button"
-                onClick={() => loginDemoAsRole('guru', 'usr-guru-1')}
-                className="group w-full text-left p-4 rounded-xl bg-white border border-violet-200/80 hover:border-[#1E3A8A] transition-colors flex items-center justify-between gap-4"
-              >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-10 h-10 rounded-lg bg-[#1E3A8A] text-white flex items-center justify-center shrink-0">
-                    <BookOpen className="w-5 h-5" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-[#0F172A]">
-                      Guru Mapel &amp; Pembimbing PKL (Budi Santoso, S.Kom.)
+                <div className="grid grid-cols-1 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => loginDemoAsRole('admin')}
+                    className="group w-full text-left p-4 rounded-xl bg-white border border-violet-200/80 hover:border-[#1E3A8A] transition-colors flex items-center justify-between gap-4"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-10 h-10 rounded-lg bg-[#0F172A] text-[#F59E0B] flex items-center justify-center shrink-0">
+                        <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-[#0F172A]">
+                          Admin (Kurikulum / Pokja PKL)
+                        </div>
+                        <div className="text-xs text-slate-500 truncate">
+                          Manajemen User, Jadwal, DUDI, Kop Surat &amp; Rekap Global
+                        </div>
+                      </div>
                     </div>
-                    <div className="text-xs text-slate-500 truncate">
-                      Buka Sesi KBM WIB, Absensi &amp; Nilai, Validasi Jurnal PKL
+                    <ArrowRight
+                      className="w-4 h-4 text-slate-400 group-hover:text-[#1E3A8A] shrink-0"
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => loginDemoAsRole('guru', 'usr-guru-1')}
+                    className="group w-full text-left p-4 rounded-xl bg-white border border-violet-200/80 hover:border-[#1E3A8A] transition-colors flex items-center justify-between gap-4"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-10 h-10 rounded-lg bg-[#1E3A8A] text-white flex items-center justify-center shrink-0">
+                        <BookOpen className="w-5 h-5" aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-[#0F172A]">
+                          Guru Mapel &amp; Pembimbing PKL (Budi Santoso, S.Kom.)
+                        </div>
+                        <div className="text-xs text-slate-500 truncate">
+                          Buka Sesi KBM WIB, Absensi &amp; Nilai, Validasi Jurnal PKL
+                        </div>
+                      </div>
                     </div>
-                  </div>
+                    <ArrowRight
+                      className="w-4 h-4 text-slate-400 group-hover:text-[#1E3A8A] shrink-0"
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => loginDemoAsRole('siswa', 'usr-siswa-1')}
+                    className="group w-full text-left p-4 rounded-xl bg-white border border-violet-200/80 hover:border-[#D97706] transition-colors flex items-center justify-between gap-4"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-10 h-10 rounded-lg bg-[#D97706] text-white flex items-center justify-center shrink-0">
+                        <UserCheck className="w-5 h-5" aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-[#0F172A]">
+                          Siswa PKL — Ahmad Rizki Pratama (XI TKJ 1)
+                        </div>
+                        <div className="text-xs text-slate-500 truncate">
+                          Smart Classroom WIB, Absen Masuk, Jurnal Harian &amp; Cetak PDF
+                        </div>
+                      </div>
+                    </div>
+                    <ArrowRight
+                      className="w-4 h-4 text-slate-400 group-hover:text-[#D97706] shrink-0"
+                      aria-hidden="true"
+                    />
+                  </button>
                 </div>
-                <ArrowRight
-                  className="w-4 h-4 text-slate-400 group-hover:text-[#1E3A8A] shrink-0"
-                  aria-hidden="true"
-                />
-              </button>
+              </section>
 
-              <button
-                type="button"
-                onClick={() => loginDemoAsRole('siswa', 'usr-siswa-1')}
-                className="group w-full text-left p-4 rounded-xl bg-white border border-violet-200/80 hover:border-[#D97706] transition-colors flex items-center justify-between gap-4"
-              >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-10 h-10 rounded-lg bg-[#D97706] text-white flex items-center justify-center shrink-0">
-                    <UserCheck className="w-5 h-5" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-[#0F172A]">
-                      Siswa PKL — Ahmad Rizki Pratama (XI TKJ 1)
-                    </div>
-                    <div className="text-xs text-slate-500 truncate">
-                      Smart Classroom WIB, Absen Masuk, Jurnal Harian &amp; Cetak PDF
-                    </div>
-                  </div>
-                </div>
-                <ArrowRight
-                  className="w-4 h-4 text-slate-400 group-hover:text-[#D97706] shrink-0"
-                  aria-hidden="true"
-                />
-              </button>
-            </div>
-          </section>
-
-          <div className="relative flex items-center">
-            <div className="flex-grow border-t border-violet-200" />
-            <span className="px-3 text-xs text-slate-500">atau masuk dengan email</span>
-            <div className="flex-grow border-t border-violet-200" />
-          </div>
+              <div className="relative flex items-center">
+                <div className="flex-grow border-t border-violet-200" />
+                <span className="px-3 text-xs text-slate-500">atau masuk dengan email</span>
+                <div className="flex-grow border-t border-violet-200" />
+              </div>
+            </>
+          )}
 
           <form
             onSubmit={handleSubmit}

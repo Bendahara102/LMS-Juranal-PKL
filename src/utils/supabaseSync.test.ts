@@ -18,6 +18,10 @@ import {
   formatUploadFeedback,
   SUPABASE_STORAGE_BUCKET,
 } from '../lib/supabaseClient';
+import {
+  isInitialDemoAllowed,
+  resolveDemoEnabled,
+} from './appMode';
 import type { SchoolSettings } from '../types/lms';
 
 const FALLBACK_SETTINGS: SchoolSettings = {
@@ -229,4 +233,33 @@ test('createInMemoryAuthStorage stores, retrieves, and removes session keys pure
   storage.removeItem('sb-session');
   assert.equal(storage.getItem('sb-session'), null);
 });
+
+test('Demo mode automatically disappears in production/GitHub builds and when Supabase is connected', () => {
+  // GitHub / production build (npm run build -> isProd = true): Demo MUST be hidden
+  assert.equal(isInitialDemoAllowed({ isProd: true }), false);
+  assert.equal(resolveDemoEnabled({ isProd: true, supabaseConnected: false }), false);
+  assert.equal(resolveDemoEnabled({ isProd: true, supabaseConnected: true }), false);
+
+  // Explicit VITE_ENABLE_DEMO="false" disables Demo even during local dev
+  assert.equal(isInitialDemoAllowed({ isProd: false, enableDemoEnv: 'false' }), false);
+  assert.equal(
+    resolveDemoEnabled({ isProd: false, enableDemoEnv: 'false', supabaseConnected: false }),
+    false
+  );
+
+  // Connected live Supabase database hides Demo controls automatically even in dev
+  assert.equal(resolveDemoEnabled({ isProd: false, supabaseConnected: true }), false);
+
+  // Query ?demo=0 hides Demo controls for testing production behavior
+  assert.equal(isInitialDemoAllowed({ isProd: false, queryDemoParam: '0' }), false);
+  assert.equal(
+    resolveDemoEnabled({ isProd: false, queryDemoParam: '0', supabaseConnected: false }),
+    false
+  );
+
+  // Local preview before GitHub deployment & before Supabase tables exist: Demo allowed
+  assert.equal(isInitialDemoAllowed({ isProd: false }), true);
+  assert.equal(resolveDemoEnabled({ isProd: false, supabaseConnected: false }), true);
+});
+
 

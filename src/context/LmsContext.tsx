@@ -14,7 +14,12 @@ import type {
   TaskSubmission,
   UserRole,
 } from '../types/lms';
-import { buildInitialDemoData } from '../data/demoSeed';
+import { buildEmptyLmsData, buildInitialDemoData } from '../data/demoSeed';
+import {
+  getRuntimeDemoEnv,
+  isInitialDemoAllowed,
+  resolveDemoEnabled,
+} from '../utils/appMode';
 import {
   isSupabaseConfigured,
   supabase,
@@ -50,6 +55,7 @@ interface LmsContextValue {
   data: LmsStoreData;
   currentUser: Profile | null;
   mode: 'supabase' | 'demo';
+  showDemoControls: boolean;
   wibNow: WibNow;
   simulatedWib: SimulatedWibConfig | null;
   canSimulateTime: boolean;
@@ -138,9 +144,19 @@ interface LmsContextValue {
 const LmsContext = createContext<LmsContextValue | null>(null);
 
 export function LmsProvider({ children }: { children: React.ReactNode }) {
+  const runtimeDemoEnv = useMemo(() => getRuntimeDemoEnv(), []);
+  const initialDemoAllowed = useMemo(
+    () => isInitialDemoAllowed(runtimeDemoEnv),
+    [runtimeDemoEnv]
+  );
+
   // Pure in-memory state — zero localStorage usage. Live Supabase GET runs immediately on mount.
-  const [data, setData] = useState<LmsStoreData>(() => buildInitialDemoData());
+  // In production / GitHub deployment builds, never inject dummy demo seed data or allow URL role bypass.
+  const [data, setData] = useState<LmsStoreData>(() =>
+    initialDemoAllowed ? buildInitialDemoData() : buildEmptyLmsData()
+  );
   const [currentUserId, setCurrentUserId] = useState<string | null>(() => {
+    if (!initialDemoAllowed) return null;
     const params = new URLSearchParams(window.location.search);
     const roleParam = params.get('role') as UserRole | null;
     const autostart = params.get('autostart');
@@ -178,10 +194,12 @@ export function LmsProvider({ children }: { children: React.ReactNode }) {
 
   const [connectionStatus, setConnectionStatus] = useState<ConnectionCheckResult>({
     connected: false,
-    mode: isSupabaseConfigured ? 'supabase' : 'demo',
+    mode: isSupabaseConfigured || !initialDemoAllowed ? 'supabase' : 'demo',
     message: isSupabaseConfigured
       ? 'Mengambil data (GET) dari Supabase...'
-      : 'Mode Demo/Preview aktif (kredensial Supabase belum dikonfigurasi).',
+      : initialDemoAllowed
+      ? 'Mode Demo/Preview aktif (kredensial Supabase belum dikonfigurasi).'
+      : 'Konfigurasi VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY belum diatur pada environment server.',
     checkedAt: new Date().toISOString(),
   });
 
@@ -242,7 +260,7 @@ export function LmsProvider({ children }: { children: React.ReactNode }) {
       // Re-align active user with fetched Supabase profiles if needed
       if (result.data.profiles.length > 0) {
         const params = new URLSearchParams(window.location.search);
-        const roleParam = params.get('role') as UserRole | null;
+        const roleParam = initialDemoAllowed ? (params.get('role') as UserRole | null) : null;
         setCurrentUserId((prevId) => {
           if (prevId && result.data!.profiles.some((p) => p.id === prevId)) {
             return prevId;
@@ -309,9 +327,12 @@ export function LmsProvider({ children }: { children: React.ReactNode }) {
     [data.profiles, currentUserId]
   );
 
-  const mode: 'supabase' | 'demo' =
-    isSupabaseConfigured && connectionStatus.connected ? 'supabase' : 'demo';
-  const canSimulateTime = mode === 'demo' || currentUser?.role === 'admin';
+  const showDemoControls = resolveDemoEnabled({
+    ...runtimeDemoEnv,
+    supabaseConnected: connectionStatus.connected,
+  });
+  const mode: 'supabase' | 'demo' = showDemoControls ? 'demo' : 'supabase';
+  const canSimulateTime = showDemoControls || currentUser?.role === 'admin';
   const hasSupabaseBackend = Boolean(supabase && isSupabaseConfigured);
 
   /**
@@ -373,6 +394,10 @@ export function LmsProvider({ children }: { children: React.ReactNode }) {
   };
 
   const loginDemoAsRole = (role: UserRole, profileId?: string) => {
+    if (!showDemoControls) {
+      notify('Mode Demo dinonaktifkan pada lingkungan produksi. Silakan masuk dengan akun sekolah Anda.', 'error');
+      return;
+    }
     const target =
       (profileId ? data.profiles.find((p) => p.id === profileId) : undefined) ??
       data.profiles.find((p) => p.role === role);
@@ -442,6 +467,14 @@ export function LmsProvider({ children }: { children: React.ReactNode }) {
         );
       }
       return true;
+    }
+
+    if (!showDemoControls) {
+      notify(
+        'Koneksi Supabase (VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY) belum dikonfigurasi pada server.',
+        'error'
+      );
+      return false;
     }
 
     const matched = data.profiles.find((p) => p.email.toLowerCase() === cleanEmail);
@@ -1112,6 +1145,7 @@ export function LmsProvider({ children }: { children: React.ReactNode }) {
         data,
         currentUser,
         mode,
+        showDemoControls,
         wibNow,
         simulatedWib,
         canSimulateTime,

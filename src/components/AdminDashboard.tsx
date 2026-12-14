@@ -51,6 +51,7 @@ export function AdminDashboard() {
     addSchedule,
     deleteSchedule,
     updateSchoolSettings,
+    showDemoControls,
     resetDemoData,
     notify,
   } = useLms();
@@ -1297,20 +1298,22 @@ export function AdminDashboard() {
               </button>
             </div>
 
-            <div className="bg-white rounded-2xl border border-violet-200/80 p-5 space-y-3">
-              <h3 className="text-sm font-bold text-[#0F172A]">Reset Data Mode Demo</h3>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Kembalikan seluruh jadwal hari ini, absensi, nilai, dan contoh jurnal PKL ke data awal simulasi.
-              </p>
-              <button
-                type="button"
-                onClick={resetDemoData}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                Reset Data Demo
-              </button>
-            </div>
+            {showDemoControls && (
+              <div className="bg-white rounded-2xl border border-violet-200/80 p-5 space-y-3">
+                <h3 className="text-sm font-bold text-[#0F172A]">Reset Data Mode Demo</h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Kembalikan seluruh jadwal hari ini, absensi, nilai, dan contoh jurnal PKL ke data awal simulasi.
+                </p>
+                <button
+                  type="button"
+                  onClick={resetDemoData}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  Reset Data Demo
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -11,6 +11,41 @@ export const SAMPLE_PKL_PHOTO_MP =
 export const AVAILABLE_CLASSES = ['XI TKJ 1', 'XI TKJ 2', 'XI MP 1', 'XI MP 2'];
 
 /**
+ * Clean empty store state for production / GitHub deployment builds.
+ * Contains only default official school letterhead settings and waits purely
+ * for live Supabase GET responses without injecting dummy demo accounts.
+ */
+export function buildEmptyLmsData(referenceDate: Date = new Date()): LmsStoreData {
+  const wib = getWibNow(referenceDate);
+  const pklStart = wib.dateStr;
+  const pklEnd = addDaysToDateStr(pklStart, 89);
+
+  return {
+    schoolSettings: {
+      id: '00000000-0000-4000-8000-000000000001',
+      school_name: "SMKS Ma'arif 1 Sendang Agung",
+      foundation_name: "YAYASAN / LEMBAGA PENDIDIKAN MA'ARIF NU",
+      address:
+        'Jl. Pendidikan No. 12, Sendang Agung, Kec. Sendang Agung, Kab. Lampung Tengah, Lampung 34174',
+      headmaster_name: 'Drs. H. Ahmad Fauzi, M.Pd.',
+      headmaster_nip: '19680514 199403 1 006',
+      pkl_start_date: pklStart,
+      pkl_end_date: pklEnd,
+      logo_url: DEFAULT_SCHOOL_LOGO,
+      late_tolerance_minutes: 15,
+    },
+    profiles: [],
+    dudiPartners: [],
+    subjects: [],
+    schedules: [],
+    learningSessions: [],
+    studentAttendances: [],
+    taskSubmissions: [],
+    pklJournals: [],
+  };
+}
+
+/**
  * Generates deterministic yet live-anchored demo data for SMK Ma'arif 1 Sendang Agung.
  * Automatically aligns a current-day WIB schedule window around the current WIB hour
  * so Smart Classroom Access ("Kelas Sedang Berlangsung") and Guru "Buka Sesi KBM"

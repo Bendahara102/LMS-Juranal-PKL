@@ -44,6 +44,7 @@ export function LayoutShell({
     wibNow,
     simulatedWib,
     canSimulateTime,
+    showDemoControls,
     connectionStatus,
     loginDemoAsRole,
     logout,
@@ -122,32 +123,34 @@ export function LayoutShell({
           </div>
         </div>
 
-        {/* Role Switcher for rapid testing in Demo/Preview */}
-        <div className="space-y-1.5">
-          <div className="text-[11px] text-slate-400">Ganti Peran Demo</div>
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-900 border border-slate-800">
-            {(['admin', 'guru', 'siswa'] as const).map((r) => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => {
-                  loginDemoAsRole(
-                    r,
-                    r === 'guru' ? 'usr-guru-1' : r === 'siswa' ? 'usr-siswa-1' : undefined
-                  );
-                  setDrawerOpen(false);
-                }}
-                className={`py-1.5 rounded-md text-[11px] font-semibold capitalize transition-colors ${
-                  currentUser.role === r
-                    ? 'bg-[#D97706] text-white'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {r}
-              </button>
-            ))}
+        {/* Role Switcher for rapid testing in Demo/Preview only — hidden in GitHub/production & live Supabase */}
+        {showDemoControls && (
+          <div className="space-y-1.5">
+            <div className="text-[11px] text-slate-400">Ganti Peran Demo</div>
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-900 border border-slate-800">
+              {(['admin', 'guru', 'siswa'] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => {
+                    loginDemoAsRole(
+                      r,
+                      r === 'guru' ? 'usr-guru-1' : r === 'siswa' ? 'usr-siswa-1' : undefined
+                    );
+                    setDrawerOpen(false);
+                  }}
+                  className={`py-1.5 rounded-md text-[11px] font-semibold capitalize transition-colors ${
+                    currentUser.role === r
+                      ? 'bg-[#D97706] text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
         <button
           type="button"
@@ -262,10 +265,14 @@ export function LayoutShell({
                 aria-hidden="true"
               />
               <span className="hidden sm:inline">
-                {connectionStatus.connected ? 'Supabase' : 'Mode Demo'}
+                {connectionStatus.connected
+                  ? 'Supabase'
+                  : showDemoControls
+                  ? 'Mode Demo'
+                  : 'Database'}
               </span>
               <span className="sm:hidden">
-                {connectionStatus.connected ? 'DB' : 'Demo'}
+                {connectionStatus.connected || !showDemoControls ? 'DB' : 'Demo'}
               </span>
             </button>
           </div>
