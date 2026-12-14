@@ -1,16 +1,23 @@
 import { useMemo, useState } from 'react';
-import { FileSpreadsheet, FileText } from 'lucide-react';
+import { FileSpreadsheet, FileText, RefreshCw } from 'lucide-react';
 import { useLms } from '../context/LmsContext';
+import { isSupabaseConfigured } from '../lib/supabaseClient';
 import type { PeriodPreset, Profile, ReportFilter } from '../types/lms';
 import {
   computeAttendanceSummary,
   DAY_NAMES_ID,
   formatDateId,
+  formatDayDateId,
   formatTimeWib,
   isDateInRange,
   resolvePeriodRange,
 } from '../utils/wibTime';
-import { generateOfficialPdfReport } from '../utils/exportPdf';
+import {
+  buildPklJournalPdfRows,
+  formatMentorParafAndNote,
+  generateOfficialPdfReport,
+  PKL_JOURNAL_PDF_COLUMNS,
+} from '../utils/exportPdf';
 import { exportOfficialExcelReport } from '../utils/exportExcel';
 import { AVAILABLE_CLASSES } from '../data/demoSeed';
 
@@ -22,7 +29,7 @@ interface ReportsPanelProps {
 }
 
 export function ReportsPanel({ scope, teacherProfile }: ReportsPanelProps) {
-  const { data, notify } = useLms();
+  const { data, notify, refreshDataFromSupabase, syncingSupabase } = useLms();
   const [activeReport, setActiveReport] = useState<ReportTab>('teacher_attendance');
   const [exporting, setExporting] = useState<'pdf' | 'excel' | null>(null);
 
@@ -281,13 +288,16 @@ export function ReportsPanel({ scope, teacherProfile }: ReportsPanelProps) {
             : 'Menunggu';
         return {
           no: idx + 1,
+          raw: jrn,
           tanggal: formatDateId(jrn.journal_date),
+          hariTanggal: formatDayDateId(jrn.journal_date),
           namaSiswa: student?.full_name ?? '-',
           kelas: student?.kelas ?? '-',
           dudi: jrn.dudi_name,
-          jamKerja: `${jrn.work_start}–${jrn.work_end}`,
+          jamKerja: `${jrn.work_start}–${jrn.work_end} WIB`,
           kegiatan: jrn.activity,
           status: statusText,
+          parafCatatan: formatMentorParafAndNote(jrn.status, jrn.mentor_note),
           catatan: jrn.mentor_note || '-',
         };
       });
@@ -394,29 +404,48 @@ export function ReportsPanel({ scope, teacherProfile }: ReportsPanelProps) {
         });
       } else {
         const approvedCount = pklJournalRows.filter((r) => r.status === 'Disetujui').length;
+        const selectedStudent =
+          filter.studentId !== 'ALL' ? profileMap.get(filter.studentId) : null;
         await generateOfficialPdfReport({
           settings: data.schoolSettings,
           title: 'Rekapitulasi & Buku Jurnal Kegiatan PKL (3 Bulan)',
           subtitle: periodRange.label,
-          metadataLines: [
-            `Kelas: ${filter.kelas === 'ALL' ? 'Semua Kelas' : filter.kelas}  |  Total Jurnal: ${pklJournalRows.length} (Disetujui: ${approvedCount})`,
-          ],
-          columns: ['No', 'Tanggal', 'Nama Siswa', 'Kelas', 'Tempat PKL (DUDI)', 'Jam Kerja', 'Uraian Kegiatan', 'Status'],
-          rows: pklJournalRows.map((r) => [
-            r.no,
-            r.tanggal,
-            r.namaSiswa,
-            r.kelas,
-            r.dudi,
-            r.jamKerja,
-            r.kegiatan,
-            r.status,
-          ]),
+          metadataLines: selectedStudent
+            ? [
+                `Nama Siswa: ${selectedStudent.full_name}  |  NISN: ${selectedStudent.nip_nisn}  |  Kelas: ${selectedStudent.kelas ?? '-'}`,
+                `Tempat PKL (DUDI): ${selectedStudent.dudi_name ?? '-'}  |  Total Jurnal: ${pklJournalRows.length} (Disetujui: ${approvedCount})`,
+              ]
+            : [
+                `Kelas: ${filter.kelas === 'ALL' ? 'Semua Kelas' : filter.kelas}  |  Total Jurnal: ${pklJournalRows.length} (Disetujui: ${approvedCount})`,
+              ],
+          columns: [...PKL_JOURNAL_PDF_COLUMNS],
+          rows: buildPklJournalPdfRows(
+            pklJournalRows.map((r) => ({
+              journal_date: r.raw.journal_date,
+              work_start: r.raw.work_start,
+              work_end: r.raw.work_end,
+              dudi_name: r.dudi,
+              activity: r.kegiatan,
+              status: r.raw.status,
+              mentor_note: r.raw.mentor_note,
+              studentName: r.namaSiswa,
+              studentKelas: r.kelas,
+            })),
+            { includeStudentHeader: !selectedStudent }
+          ),
+          columnStyles: {
+            0: { cellWidth: 10, halign: 'center' },
+            1: { cellWidth: 38 },
+            2: { cellWidth: 26 },
+            3: { cellWidth: 112 },
+            4: { cellWidth: 26, halign: 'center' },
+            5: { cellWidth: 57 },
+          },
           summaryText: `Ringkasan Jurnal PKL: ${pklJournalRows.length} entri tercatat (${approvedCount} Disetujui, ${
             pklJournalRows.length - approvedCount
           } Menunggu/Revisi).`,
           rightSigner: signerInfo,
-          fileName: `Rekap_Jurnal_PKL_3Bulan_${periodRange.startDate}.pdf`,
+          fileName: `Buku_Jurnal_PKL_3Bulan_${periodRange.startDate}.pdf`,
           orientation: 'landscape',
         });
       }
@@ -510,19 +539,29 @@ export function ReportsPanel({ scope, teacherProfile }: ReportsPanelProps) {
         exportOfficialExcelReport({
           settings: data.schoolSettings,
           sheetName: 'Jurnal PKL 3 Bulan',
-          title: 'Rekap Jurnal Harian PKL (Periode 3 Bulan)',
+          title: 'Rekapitulasi & Buku Jurnal Harian PKL (Periode 3 Bulan)',
           periodLabel: periodRange.label,
-          headers: ['No', 'Tanggal', 'Nama Siswa', 'Kelas', 'Tempat PKL (DUDI)', 'Jam Kerja', 'Uraian Kegiatan', 'Status Validasi', 'Catatan Pembimbing'],
+          headers: [
+            'No',
+            'Hari/Tanggal',
+            'Nama Siswa',
+            'Kelas',
+            'Tempat PKL (DUDI)',
+            'Jam Kerja',
+            'Uraian Kegiatan di DUDI',
+            'Status Validasi',
+            'Paraf/Catatan Pembimbing',
+          ],
           rows: pklJournalRows.map((r) => [
             r.no,
-            r.tanggal,
+            r.hariTanggal,
             r.namaSiswa,
             r.kelas,
             r.dudi,
             r.jamKerja,
             r.kegiatan,
             r.status,
-            r.catatan,
+            r.parafCatatan.replace(/\n/g, ' - '),
           ]),
           summaryRows: [
             ['TOTAL JURNAL', pklJournalRows.length, 'DISETUJUI', approvedCount, 'PERSENTASE VALIDASI', `${approvalRate}%`, '', '', ''],
@@ -576,6 +615,20 @@ export function ReportsPanel({ scope, teacherProfile }: ReportsPanelProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {isSupabaseConfigured && (
+            <button
+              type="button"
+              onClick={() => void refreshDataFromSupabase(true)}
+              disabled={syncingSupabase}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-violet-200 bg-white text-[#0F172A] text-xs font-semibold hover:bg-[#F6F4FB] transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-[#1E3A8A] ${syncingSupabase ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              {syncingSupabase ? 'Menarik Data...' : 'Tarik Data Supabase'}
+            </button>
+          )}
           <button
             type="button"
             onClick={handleExportPdf}
@@ -915,11 +968,11 @@ export function ReportsPanel({ scope, teacherProfile }: ReportsPanelProps) {
               <thead>
                 <tr className="border-b border-violet-100 bg-[#F6F4FB]/70 text-xs font-semibold text-slate-600">
                   <th className="py-3 px-4 w-12">No</th>
-                  <th className="py-3 px-4">Tanggal & Jam</th>
-                  <th className="py-3 px-4">Siswa & Kelas</th>
-                  <th className="py-3 px-4">DUDI</th>
-                  <th className="py-3 px-4">Uraian Kegiatan</th>
-                  <th className="py-3 px-4 text-right">Status</th>
+                  <th className="py-3 px-4">Hari/Tanggal</th>
+                  <th className="py-3 px-4">Jam Kerja</th>
+                  <th className="py-3 px-4">Uraian Kegiatan di DUDI</th>
+                  <th className="py-3 px-4">Status Validasi</th>
+                  <th className="py-3 px-4">Paraf/Catatan Pembimbing</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-violet-100/70 text-sm">
@@ -931,25 +984,26 @@ export function ReportsPanel({ scope, teacherProfile }: ReportsPanelProps) {
                   </tr>
                 ) : (
                   pklJournalRows.map((row) => (
-                    <tr key={`${row.no}-${row.tanggal}-${row.namaSiswa}`} className="hover:bg-[#F6F4FB]/50">
+                    <tr
+                      key={`${row.no}-${row.tanggal}-${row.namaSiswa}`}
+                      className="hover:bg-[#F6F4FB]/50 align-top"
+                    >
                       <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-500">
                         {row.no}
                       </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <div className="text-[#0F172A] font-medium">{row.tanggal}</div>
-                        <div className="text-xs font-mono tabular-nums text-slate-500">
-                          {row.jamKerja}
+                      <td className="py-3 px-4 whitespace-nowrap font-medium text-[#0F172A]">
+                        {row.hariTanggal}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap font-mono tabular-nums text-xs text-slate-600">
+                        {row.jamKerja}
+                      </td>
+                      <td className="py-3 px-4 text-slate-700 max-w-md space-y-0.5">
+                        <div className="text-xs font-semibold text-[#1E3A8A]">
+                          {row.namaSiswa} ({row.kelas}) · {row.dudi}
                         </div>
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="font-medium text-[#0F172A]">{row.namaSiswa}</div>
-                        <div className="text-xs text-slate-500">{row.kelas}</div>
-                      </td>
-                      <td className="py-3 px-4 text-slate-700">{row.dudi}</td>
-                      <td className="py-3 px-4 text-slate-700 max-w-sm">
                         <p className="line-clamp-2">{row.kegiatan}</p>
                       </td>
-                      <td className="py-3 px-4 text-right text-xs font-semibold whitespace-nowrap">
+                      <td className="py-3 px-4 text-xs font-semibold whitespace-nowrap">
                         <span
                           className={
                             row.status === 'Disetujui'
@@ -961,6 +1015,9 @@ export function ReportsPanel({ scope, teacherProfile }: ReportsPanelProps) {
                         >
                           {row.status}
                         </span>
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-600 whitespace-pre-line max-w-xs">
+                        {row.parafCatatan}
                       </td>
                     </tr>
                   ))

@@ -19,10 +19,9 @@ import {
   DAY_NAMES_ID,
   formatDateId,
   formatTimeWib,
-  getWibNow,
-  isWithinScheduleWindow,
+  isScheduleActiveAtWib,
 } from '../utils/wibTime';
-import { uploadAssetFile } from '../lib/supabaseClient';
+import { formatUploadFeedback, uploadAssetFile } from '../lib/supabaseClient';
 
 const TEACHER_NAV: NavItem[] = [
   { id: 'today', label: 'Jadwal Mengajar Hari Ini', icon: CalendarClock },
@@ -35,6 +34,8 @@ export function TeacherDashboard() {
   const {
     data,
     currentUser,
+    wibNow,
+    simulatedWib,
     openLearningSession,
     closeLearningSession,
     setStudentAttendanceStatus,
@@ -51,7 +52,7 @@ export function TeacherDashboard() {
     material_url: '',
     material_file_name: '',
     task_instruction: '',
-    task_deadline: `${getWibNow().dateStr} 21:00`,
+    task_deadline: `${wibNow.dateStr} 21:00`,
   });
 
   const [selectedSessionId, setSelectedSessionId] = useState<string>('');
@@ -64,8 +65,7 @@ export function TeacherDashboard() {
 
   if (!currentUser) return null;
 
-  const wib = getWibNow();
-  const effectiveDayOfWeek = wib.dayOfWeek === 7 ? 6 : wib.dayOfWeek;
+  const wib = wibNow;
 
   const mySubjects = useMemo(
     () => data.subjects.filter((s) => s.teacher_id === currentUser.id),
@@ -90,10 +90,10 @@ export function TeacherDashboard() {
       data.schedules
         .filter(
           (sc) =>
-            mySubjectIds.has(sc.subject_id) && sc.day_of_week === effectiveDayOfWeek
+            mySubjectIds.has(sc.subject_id) && sc.day_of_week === wib.dayOfWeek
         )
         .sort((a, b) => a.start_time.localeCompare(b.start_time)),
-    [data.schedules, mySubjectIds, effectiveDayOfWeek]
+    [data.schedules, mySubjectIds, wib.dayOfWeek]
   );
 
   const mySessions = useMemo(
@@ -147,13 +147,14 @@ export function TeacherDashboard() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const uploaded = await uploadAssetFile(file, 'lms-materials');
+      const uploaded = await uploadAssetFile(file, 'materials');
       setSessionForm((prev) => ({
         ...prev,
-        material_url: prev.material_url || uploaded.url,
+        material_url: uploaded.url,
         material_file_name: uploaded.fileName,
       }));
-      notify(`Lampiran ${uploaded.fileName} siap dibagikan.`);
+      const feedback = formatUploadFeedback(uploaded, `Materi ${uploaded.fileName}`);
+      notify(feedback.message, feedback.type);
     } catch {
       notify('Gagal mengunggah file materi.', 'error');
     }
@@ -183,7 +184,7 @@ export function TeacherDashboard() {
       material_url: '',
       material_file_name: '',
       task_instruction: '',
-      task_deadline: `${getWibNow().dateStr} 21:00`,
+      task_deadline: `${wib.dateStr} 21:00`,
     });
     setSelectedSessionId(created.id);
     setActiveTab('monitoring');
@@ -225,6 +226,7 @@ export function TeacherDashboard() {
             <div className="space-y-1">
               <p className="text-xs font-medium text-[#F59E0B]">
                 {wib.formattedDate} · Waktu Indonesia Barat (Asia/Jakarta)
+                {simulatedWib ? ' · Simulasi Aktif' : ''}
               </p>
               <h2 className="text-xl font-bold tracking-tight">
                 Selamat Bertugas, {currentUser.full_name}
@@ -244,12 +246,12 @@ export function TeacherDashboard() {
           {/* Today's Teaching Schedules */}
           <section className="space-y-3">
             <h3 className="text-sm font-bold text-[#0F172A]">
-              Daftar Jam Pelajaran — {DAY_NAMES_ID[effectiveDayOfWeek]}
+              Daftar Jam Pelajaran — {DAY_NAMES_ID[wib.dayOfWeek]}
             </h3>
 
             {todaySchedules.length === 0 ? (
               <div className="bg-white rounded-2xl border border-violet-200/80 p-8 text-center text-sm text-slate-600">
-                Tidak ada jadwal KBM Daring Anda pada hari {DAY_NAMES_ID[effectiveDayOfWeek]}.
+                Tidak ada jadwal KBM Daring Anda pada hari {DAY_NAMES_ID[wib.dayOfWeek]}.
               </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -258,11 +260,7 @@ export function TeacherDashboard() {
                   const existingTodaySession = data.learningSessions.find(
                     (s) => s.schedule_id === sch.id && s.session_date === wib.dateStr
                   );
-                  const isLiveNow = isWithinScheduleWindow(
-                    wib.hhmm,
-                    sch.start_time,
-                    sch.end_time
-                  );
+                  const isLiveNow = isScheduleActiveAtWib(sch, wib);
                   const checkedInCount = existingTodaySession
                     ? data.studentAttendances.filter(
                         (a) =>

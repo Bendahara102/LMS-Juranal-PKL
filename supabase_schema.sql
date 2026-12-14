@@ -1,6 +1,6 @@
 -- ============================================================================
--- SKEMA DATABASE SUPABASE (PostgreSQL + RLS + Storage)
--- Aplikasi: LMS & E-Jurnal PKL SMK Ma'arif 1 Sendang Agung
+-- SKEMA DATABASE SUPABASE (PostgreSQL + RLS + Storage bucket: pkl-uploads)
+-- Aplikasi: LMS & E-Jurnal PKL SMKS Ma'arif 1 Sendang Agung
 -- Jalankan seluruh skrip ini pada SQL Editor di Dashboard Supabase Anda.
 -- ============================================================================
 
@@ -21,7 +21,18 @@ create table if not exists public.profiles (
   created_at timestamptz not null default now()
 );
 
--- 2. SUBJECTS (Mata Pelajaran)
+-- 2. DUDI PARTNERS (Daftar Tempat PKL / Dunia Usaha & Industri)
+create table if not exists public.dudi_partners (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  address text not null default '',
+  mentor_field_name text not null default '',
+  phone text not null default '',
+  jurusan text not null check (jurusan in ('TKJ', 'MP')),
+  created_at timestamptz not null default now()
+);
+
+-- 3. SUBJECTS (Mata Pelajaran)
 create table if not exists public.subjects (
   id uuid primary key default gen_random_uuid(),
   name text not null,
@@ -30,7 +41,7 @@ create table if not exists public.subjects (
   created_at timestamptz not null default now()
 );
 
--- 3. SCHEDULES (Jadwal KBM Daring PKL, Hari 1=Senin .. 6=Sabtu)
+-- 4. SCHEDULES (Jadwal KBM Daring PKL, Hari 1=Senin .. 6=Sabtu)
 create table if not exists public.schedules (
   id uuid primary key default gen_random_uuid(),
   subject_id uuid not null references public.subjects(id) on delete cascade,
@@ -41,7 +52,7 @@ create table if not exists public.schedules (
   created_at timestamptz not null default now()
 );
 
--- 4. LEARNING SESSIONS (Sesi KBM Daring & Absensi Mengajar Guru)
+-- 5. LEARNING SESSIONS (Sesi KBM Daring & Absensi Mengajar Guru)
 create table if not exists public.learning_sessions (
   id uuid primary key default gen_random_uuid(),
   schedule_id uuid not null references public.schedules(id) on delete cascade,
@@ -50,37 +61,39 @@ create table if not exists public.learning_sessions (
   topic text not null,
   material_text text not null default '',
   material_url text,
+  material_file_name text,
   task_instruction text not null default '',
-  task_deadline timestamptz,
+  task_deadline text,
   teacher_checkin_at timestamptz not null default now(),
   status text not null default 'open' check (status in ('open', 'closed')),
   created_at timestamptz not null default now()
 );
 
--- 5. STUDENT ATTENDANCES (Absensi Siswa per Sesi Jam Pelajaran)
+-- 6. STUDENT ATTENDANCES (Absensi Siswa per Sesi Jam Pelajaran — 1x per sesi)
 create table if not exists public.student_attendances (
   id uuid primary key default gen_random_uuid(),
   session_id uuid not null references public.learning_sessions(id) on delete cascade,
   student_id uuid not null references public.profiles(id) on delete cascade,
   checkin_at timestamptz not null default now(),
   status text not null check (status in ('hadir', 'terlambat', 'izin', 'sakit', 'alpha')),
-  unique (session_id, student_id)
+  constraint uq_student_attendance_session_student unique (session_id, student_id)
 );
 
--- 6. TASK SUBMISSIONS (Pengumpulan & Penilaian Tugas KBM)
+-- 7. TASK SUBMISSIONS (Pengumpulan & Penilaian Tugas KBM)
 create table if not exists public.task_submissions (
   id uuid primary key default gen_random_uuid(),
   session_id uuid not null references public.learning_sessions(id) on delete cascade,
   student_id uuid not null references public.profiles(id) on delete cascade,
   answer_text text not null default '',
   attachment_url text,
+  attachment_name text,
   score numeric(5, 2) check (score is null or (score >= 0 and score <= 100)),
   feedback text,
   submitted_at timestamptz not null default now(),
   unique (session_id, student_id)
 );
 
--- 7. PKL JOURNALS (Jurnal Harian PKL Periode 3 Bulan)
+-- 8. PKL JOURNALS (Jurnal Harian PKL Periode 3 Bulan)
 create table if not exists public.pkl_journals (
   id uuid primary key default gen_random_uuid(),
   student_id uuid not null references public.profiles(id) on delete cascade,
@@ -95,11 +108,11 @@ create table if not exists public.pkl_journals (
   created_at timestamptz not null default now()
 );
 
--- 8. SCHOOL SETTINGS (Identitas Kop Surat, Kepala Sekolah & Periode PKL)
+-- 9. SCHOOL SETTINGS (Identitas Kop Surat, Kepala Sekolah & Periode PKL)
 create table if not exists public.school_settings (
   id uuid primary key default gen_random_uuid(),
-  school_name text not null default 'SMK Ma''arif 1 Sendang Agung',
-  foundation_name text not null default 'LEMBAGA PENDIDIKAN MA''ARIF NU LAMPUNG TENGAH',
+  school_name text not null default 'SMKS Ma''arif 1 Sendang Agung',
+  foundation_name text not null default 'YAYASAN / LEMBAGA PENDIDIKAN MA''ARIF NU',
   address text not null default 'Jl. Pendidikan No. 12, Sendang Agung, Kab. Lampung Tengah, Lampung 34174',
   headmaster_name text not null default 'Drs. H. Ahmad Fauzi, M.Pd.',
   headmaster_nip text not null default '19680514 199403 1 006',
@@ -120,6 +133,7 @@ create index if not exists idx_journals_student_date on public.pkl_journals (stu
 -- ROW LEVEL SECURITY (RLS) DASAR
 -- ============================================================================
 alter table public.profiles enable row level security;
+alter table public.dudi_partners enable row level security;
 alter table public.subjects enable row level security;
 alter table public.schedules enable row level security;
 alter table public.learning_sessions enable row level security;
@@ -139,102 +153,155 @@ returns uuid language sql stable security definer as $$
   select id from public.profiles where auth_user_id = auth.uid() limit 1;
 $$;
 
--- Kebijakan baca dasar bagi pengguna terautentikasi
+-- Kebijakan baca & tulis dasar (idempoten agar aman dijalankan ulang)
+drop policy if exists "Authenticated users read school_settings" on public.school_settings;
 create policy "Authenticated users read school_settings"
   on public.school_settings for select to authenticated using (true);
 
+drop policy if exists "Admin manages school_settings" on public.school_settings;
 create policy "Admin manages school_settings"
   on public.school_settings for all to authenticated
   using (public.current_user_role() = 'admin')
   with check (public.current_user_role() = 'admin');
 
+drop policy if exists "Authenticated users read profiles" on public.profiles;
 create policy "Authenticated users read profiles"
   on public.profiles for select to authenticated using (true);
 
+drop policy if exists "Admin manages profiles" on public.profiles;
 create policy "Admin manages profiles"
   on public.profiles for all to authenticated
   using (public.current_user_role() = 'admin')
   with check (public.current_user_role() = 'admin');
 
+drop policy if exists "Authenticated users read dudi_partners" on public.dudi_partners;
+create policy "Authenticated users read dudi_partners"
+  on public.dudi_partners for select to authenticated using (true);
+
+drop policy if exists "Admin manages dudi_partners" on public.dudi_partners;
+create policy "Admin manages dudi_partners"
+  on public.dudi_partners for all to authenticated
+  using (public.current_user_role() = 'admin')
+  with check (public.current_user_role() = 'admin');
+
+drop policy if exists "Authenticated users read subjects" on public.subjects;
 create policy "Authenticated users read subjects"
   on public.subjects for select to authenticated using (true);
 
+drop policy if exists "Admin manages subjects" on public.subjects;
 create policy "Admin manages subjects"
   on public.subjects for all to authenticated
   using (public.current_user_role() = 'admin')
   with check (public.current_user_role() = 'admin');
 
+drop policy if exists "Authenticated users read schedules" on public.schedules;
 create policy "Authenticated users read schedules"
   on public.schedules for select to authenticated using (true);
 
+drop policy if exists "Admin manages schedules" on public.schedules;
 create policy "Admin manages schedules"
   on public.schedules for all to authenticated
   using (public.current_user_role() = 'admin')
   with check (public.current_user_role() = 'admin');
 
+drop policy if exists "Authenticated users read learning_sessions" on public.learning_sessions;
 create policy "Authenticated users read learning_sessions"
   on public.learning_sessions for select to authenticated using (true);
 
+drop policy if exists "Guru and Admin manage learning_sessions" on public.learning_sessions;
 create policy "Guru and Admin manage learning_sessions"
   on public.learning_sessions for all to authenticated
   using (public.current_user_role() in ('admin', 'guru'))
   with check (public.current_user_role() in ('admin', 'guru'));
 
+drop policy if exists "Authenticated users read student_attendances" on public.student_attendances;
 create policy "Authenticated users read student_attendances"
   on public.student_attendances for select to authenticated using (true);
 
+drop policy if exists "Siswa inserts own attendance" on public.student_attendances;
 create policy "Siswa inserts own attendance"
   on public.student_attendances for insert to authenticated
   with check (student_id = public.current_profile_id());
 
+drop policy if exists "Guru and Admin manage student_attendances" on public.student_attendances;
 create policy "Guru and Admin manage student_attendances"
   on public.student_attendances for all to authenticated
   using (public.current_user_role() in ('admin', 'guru'))
   with check (public.current_user_role() in ('admin', 'guru'));
 
+drop policy if exists "Authenticated users read task_submissions" on public.task_submissions;
 create policy "Authenticated users read task_submissions"
   on public.task_submissions for select to authenticated using (true);
 
+drop policy if exists "Siswa submits own task" on public.task_submissions;
 create policy "Siswa submits own task"
   on public.task_submissions for insert to authenticated
   with check (student_id = public.current_profile_id());
 
+drop policy if exists "Siswa updates own ungraded task" on public.task_submissions;
 create policy "Siswa updates own ungraded task"
   on public.task_submissions for update to authenticated
   using (student_id = public.current_profile_id() and score is null);
 
+drop policy if exists "Guru and Admin grade task_submissions" on public.task_submissions;
 create policy "Guru and Admin grade task_submissions"
   on public.task_submissions for all to authenticated
   using (public.current_user_role() in ('admin', 'guru'))
   with check (public.current_user_role() in ('admin', 'guru'));
 
+drop policy if exists "Authenticated users read pkl_journals" on public.pkl_journals;
 create policy "Authenticated users read pkl_journals"
   on public.pkl_journals for select to authenticated using (true);
 
+drop policy if exists "Siswa manages own pkl_journals" on public.pkl_journals;
 create policy "Siswa manages own pkl_journals"
   on public.pkl_journals for insert to authenticated
   with check (student_id = public.current_profile_id());
 
+drop policy if exists "Siswa edits own pending or revision journal" on public.pkl_journals;
 create policy "Siswa edits own pending or revision journal"
   on public.pkl_journals for update to authenticated
   using (student_id = public.current_profile_id() and status in ('pending', 'revision'));
 
+drop policy if exists "Guru and Admin validate pkl_journals" on public.pkl_journals;
 create policy "Guru and Admin validate pkl_journals"
   on public.pkl_journals for update to authenticated
   using (public.current_user_role() in ('admin', 'guru'));
 
 -- ============================================================================
--- STORAGE BUCKETS (Foto Jurnal PKL & Lampiran Materi/Tugas)
+-- STORAGE BUCKET TERPUSAT: pkl-uploads
+-- (Foto Dokumentasi Jurnal PKL, Lampiran Materi/Tugas, & Logo Sekolah)
 -- ============================================================================
-insert into storage.buckets (id, name, public)
-values
-  ('pkl-photos', 'pkl-photos', true),
-  ('lms-materials', 'lms-materials', true)
-on conflict (id) do nothing;
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'pkl-uploads',
+  'pkl-uploads',
+  true,
+  5242880,
+  array[
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+    'application/pdf',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.ms-powerpoint',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+  ]
+)
+on conflict (id) do update set public = true;
 
-create policy "Public read pkl-photos"
-  on storage.objects for select using (bucket_id in ('pkl-photos', 'lms-materials'));
+drop policy if exists "Public read pkl-uploads" on storage.objects;
+create policy "Public read pkl-uploads"
+  on storage.objects for select
+  using (bucket_id = 'pkl-uploads');
 
-create policy "Authenticated upload files"
+drop policy if exists "Authenticated upload pkl-uploads" on storage.objects;
+create policy "Authenticated upload pkl-uploads"
   on storage.objects for insert to authenticated
-  with check (bucket_id in ('pkl-photos', 'lms-materials'));
+  with check (bucket_id = 'pkl-uploads');
+
+drop policy if exists "Authenticated update pkl-uploads" on storage.objects;
+create policy "Authenticated update pkl-uploads"
+  on storage.objects for update to authenticated
+  using (bucket_id = 'pkl-uploads');

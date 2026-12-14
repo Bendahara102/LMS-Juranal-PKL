@@ -1,15 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Clock,
   Database,
   LogOut,
   Menu,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import { useLms } from '../context/LmsContext';
 import { SchoolLogo } from './SchoolLogo';
-import { formatDateId, getWibNow, type WibNow } from '../utils/wibTime';
+import { formatDateId } from '../utils/wibTime';
 import { SupabaseSetupModal } from './SupabaseSetupModal';
+import { WibSimulationModal } from './WibSimulationModal';
+import { AppFooter } from './AppFooter';
 
 export interface NavItem {
   id: string;
@@ -38,6 +41,9 @@ export function LayoutShell({
   const {
     data,
     currentUser,
+    wibNow,
+    simulatedWib,
+    canSimulateTime,
     connectionStatus,
     loginDemoAsRole,
     logout,
@@ -45,16 +51,9 @@ export function LayoutShell({
     dismissToast,
   } = useLms();
 
-  const [wib, setWib] = useState<WibNow>(() => getWibNow());
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setWib(getWibNow());
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const [simOpen, setSimOpen] = useState(false);
 
   if (!currentUser) return null;
 
@@ -214,22 +213,46 @@ export function LayoutShell({
             </div>
           </div>
 
-          <div className="flex items-center gap-3 sm:gap-5 shrink-0">
-            {/* Real-time Asia/Jakarta (WIB) Clock */}
-            <div
-              className="hidden sm:flex items-center gap-1.5 text-xs font-mono tabular-nums text-[#0F172A]"
-              aria-label={`Waktu Indonesia Barat ${wib.timeStr}`}
-            >
-              <Clock className="w-3.5 h-3.5 text-[#D97706]" aria-hidden="true" />
-              <span className="font-semibold">{wib.timeStr} WIB</span>
-              <span className="hidden lg:inline text-slate-400">· {wib.formattedDate}</span>
-            </div>
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            {/* Asia/Jakarta (WIB) Clock + Demo/Admin Time Simulation Trigger */}
+            {canSimulateTime ? (
+              <button
+                type="button"
+                onClick={() => setSimOpen(true)}
+                aria-label="Simulasi Jam dan Hari WIB"
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border text-xs font-mono tabular-nums transition-colors whitespace-nowrap shrink-0 ${
+                  simulatedWib
+                    ? 'border-[#D97706] bg-amber-50 text-amber-950 hover:bg-amber-100'
+                    : 'border-violet-200 bg-white text-[#0F172A] hover:bg-[#F6F4FB]'
+                }`}
+              >
+                <SlidersHorizontal
+                  className="w-3.5 h-3.5 text-[#D97706] shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="font-semibold">
+                  {simulatedWib ? `Sim ${wibNow.hhmm} WIB` : `${wibNow.hhmm} WIB`}
+                </span>
+                <span className="hidden lg:inline font-sans text-slate-500">
+                  · {wibNow.dayName} · Simulasi Jam/Hari
+                </span>
+              </button>
+            ) : (
+              <div
+                className="hidden sm:flex items-center gap-1.5 text-xs font-mono tabular-nums text-[#0F172A]"
+                aria-label={`Waktu Indonesia Barat ${wibNow.timeStr}`}
+              >
+                <Clock className="w-3.5 h-3.5 text-[#D97706]" aria-hidden="true" />
+                <span className="font-semibold">{wibNow.timeStr} WIB</span>
+                <span className="hidden lg:inline text-slate-400">· {wibNow.formattedDate}</span>
+              </div>
+            )}
 
             {/* Supabase / Demo Status Trigger */}
             <button
               type="button"
               onClick={() => setSetupOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-violet-200 bg-[#F6F4FB] hover:bg-violet-100/70 text-xs font-semibold text-[#0F172A] transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-violet-200 bg-[#F6F4FB] hover:bg-violet-100/70 text-xs font-semibold text-[#0F172A] transition-colors whitespace-nowrap shrink-0"
               aria-label="Status koneksi Supabase dan panduan setup"
             >
               <Database
@@ -238,19 +261,22 @@ export function LayoutShell({
                 }`}
                 aria-hidden="true"
               />
-              <span>{connectionStatus.connected ? 'Supabase' : 'Mode Demo'}</span>
+              <span className="hidden sm:inline">
+                {connectionStatus.connected ? 'Supabase' : 'Mode Demo'}
+              </span>
+              <span className="sm:hidden">
+                {connectionStatus.connected ? 'DB' : 'Demo'}
+              </span>
             </button>
           </div>
         </header>
 
         {/* Scrollable Content Viewport */}
-        <main
-          className={`flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 ${
-            isStudentMobileFirst ? 'pb-24 md:pb-10' : 'pb-10'
-          }`}
-        >
+        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-8">
           {children}
         </main>
+
+        <AppFooter withMobileBottomOffset={isStudentMobileFirst} />
       </div>
 
       {/* Mobile-First Bottom Tab Bar for Student PKL */}
@@ -317,6 +343,7 @@ export function LayoutShell({
       )}
 
       <SupabaseSetupModal open={setupOpen} onClose={() => setSetupOpen(false)} />
+      <WibSimulationModal open={simOpen} onClose={() => setSimOpen(false)} />
     </div>
   );
 }

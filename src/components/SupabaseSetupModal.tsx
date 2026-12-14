@@ -134,7 +134,7 @@ export function SupabaseSetupModal({ open, onClose }: SupabaseSetupModalProps) {
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
               Buat proyek baru di Dashboard Supabase, lalu masukkan Project URL dan Anon Public Key ke file{' '}
-              <code className="font-mono text-[#1E3A8A]">.env</code> (atau Secrets environment). Jika dibiarkan kosong, aplikasi otomatis berjalan pada Mode Demo dengan penyimpanan lokal browser.
+              <code className="font-mono text-[#1E3A8A]">.env</code> (atau Secrets environment). Setiap kali aplikasi dibuka, data diambil langsung (GET) dari Supabase dan setiap tombol simpan mengirim data (POST) ke Supabase tanpa menggunakan <code className="font-mono">localStorage</code>.
             </p>
             <pre className="p-3.5 rounded-xl bg-[#0F172A] text-slate-100 font-mono text-xs overflow-x-auto leading-relaxed">
               {envSnippet}
@@ -157,7 +157,7 @@ export function SupabaseSetupModal({ open, onClose }: SupabaseSetupModalProps) {
               </button>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Buka menu <strong>SQL Editor</strong> di Supabase, tempel seluruh skrip di bawah ini untuk membuat 8 tabel inti (<code className="font-mono">profiles</code>, <code className="font-mono">subjects</code>, <code className="font-mono">schedules</code>, <code className="font-mono">learning_sessions</code>, <code className="font-mono">student_attendances</code>, <code className="font-mono">task_submissions</code>, <code className="font-mono">pkl_journals</code>, <code className="font-mono">school_settings</code>), kebijakan Row Level Security (RLS), serta bucket Storage <code className="font-mono">pkl-photos</code> &amp; <code className="font-mono">lms-materials</code>.
+              Buka menu <strong>SQL Editor</strong> di Supabase, tempel seluruh skrip di bawah ini untuk membuat 9 tabel inti (<code className="font-mono">profiles</code>, <code className="font-mono">dudi_partners</code>, <code className="font-mono">subjects</code>, <code className="font-mono">schedules</code>, <code className="font-mono">learning_sessions</code>, <code className="font-mono">student_attendances</code>, <code className="font-mono">task_submissions</code>, <code className="font-mono">pkl_journals</code>, <code className="font-mono">school_settings</code>), kebijakan Row Level Security (RLS), serta bucket Storage <code className="font-mono">pkl-uploads</code> untuk foto jurnal PKL dan lampiran materi/tugas.
             </p>
             <pre className="p-4 rounded-xl bg-[#0F172A] text-slate-200 font-mono text-[11.5px] max-h-72 overflow-auto leading-relaxed border border-slate-800">
               {SUPABASE_SCHEMA_SQL}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -10,24 +10,30 @@ import {
   FileText,
   NotebookPen,
   Send,
+  SlidersHorizontal,
   Upload,
 } from 'lucide-react';
 import { useLms } from '../context/LmsContext';
 import { LayoutShell, type NavItem } from './LayoutShell';
+import { WibSimulationModal } from './WibSimulationModal';
 import type { PeriodPreset, PklJournal } from '../types/lms';
 import {
   computePklProgress,
   DAY_NAMES_ID,
   formatDateId,
+  formatDayDateId,
   formatTimeWib,
-  getWibNow,
   isDateInRange,
-  isWithinScheduleWindow,
+  isScheduleActiveAtWib,
   resolvePeriodRange,
-  type WibNow,
 } from '../utils/wibTime';
-import { generateOfficialPdfReport } from '../utils/exportPdf';
-import { uploadAssetFile } from '../lib/supabaseClient';
+import {
+  buildPklJournalPdfRows,
+  formatMentorParafAndNote,
+  generateOfficialPdfReport,
+  PKL_JOURNAL_PDF_COLUMNS,
+} from '../utils/exportPdf';
+import { formatUploadFeedback, uploadAssetFile } from '../lib/supabaseClient';
 
 const STUDENT_NAV: NavItem[] = [
   { id: 'classroom', label: 'Ruang Kelas WIB', shortLabel: 'Kelas', icon: BookOpen },
@@ -39,6 +45,9 @@ export function StudentDashboard() {
   const {
     data,
     currentUser,
+    wibNow,
+    simulatedWib,
+    canSimulateTime,
     studentCheckInSession,
     submitTaskAnswer,
     createPklJournal,
@@ -47,8 +56,8 @@ export function StudentDashboard() {
   } = useLms();
 
   const [activeTab, setActiveTab] = useState('classroom');
-  const [wib, setWib] = useState<WibNow>(() => getWibNow());
   const [openedSessionId, setOpenedSessionId] = useState<string | null>(null);
+  const [simOpen, setSimOpen] = useState(false);
 
   // Task submission state
   const [taskAnswer, setTaskAnswer] = useState('');
@@ -58,7 +67,7 @@ export function StudentDashboard() {
   // PKL Journal form state
   const [editingJournalId, setEditingJournalId] = useState<string | null>(null);
   const [journalForm, setJournalForm] = useState({
-    journal_date: getWibNow().dateStr,
+    journal_date: wibNow.dateStr,
     dudi_name: currentUser?.dudi_name ?? '',
     work_start: '08:00',
     work_end: '16:00',
@@ -70,14 +79,9 @@ export function StudentDashboard() {
   const [exportPeriod, setExportPeriod] = useState<PeriodPreset>('all');
   const [exportingPdf, setExportingPdf] = useState(false);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => setWib(getWibNow()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-
   if (!currentUser) return null;
 
-  const effectiveDayOfWeek = wib.dayOfWeek === 7 ? 6 : wib.dayOfWeek;
+  const wib = wibNow;
 
   const profileMap = useMemo(
     () => new Map(data.profiles.map((p) => [p.id, p])),
@@ -98,13 +102,10 @@ export function StudentDashboard() {
     [data.schedules, currentUser.kelas]
   );
 
-  // Find currently active schedule + open session right now in WIB
+  // Find currently active schedule + open session strictly using Asia/Jakarta (WIB)
   const liveMatch = useMemo(() => {
     for (const sc of classSchedules) {
-      if (
-        sc.day_of_week === effectiveDayOfWeek &&
-        isWithinScheduleWindow(wib.hhmm, sc.start_time, sc.end_time)
-      ) {
+      if (isScheduleActiveAtWib(sc, wib)) {
         const openSession = data.learningSessions.find(
           (ses) =>
             ses.schedule_id === sc.id &&
@@ -115,7 +116,18 @@ export function StudentDashboard() {
       }
     }
     return null;
-  }, [classSchedules, effectiveDayOfWeek, wib.hhmm, wib.dateStr, data.learningSessions]);
+  }, [classSchedules, wib, data.learningSessions]);
+
+  const existingLiveAttendance = useMemo(() => {
+    if (!liveMatch?.session) return null;
+    return (
+      data.studentAttendances.find(
+        (a) =>
+          a.session_id === liveMatch.session!.id &&
+          a.student_id === currentUser.id
+      ) ?? null
+    );
+  }, [data.studentAttendances, liveMatch, currentUser.id]);
 
   // Upcoming schedules for student's class
   const upcomingSchedules = useMemo(() => {
@@ -218,10 +230,11 @@ export function StudentDashboard() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const uploaded = await uploadAssetFile(file, 'lms-materials');
+      const uploaded = await uploadAssetFile(file, 'submissions');
       setTaskFileUrl(uploaded.url);
       setTaskFileName(uploaded.fileName);
-      notify(`Lampiran ${uploaded.fileName} siap dikirim.`);
+      const feedback = formatUploadFeedback(uploaded, `Lampiran ${uploaded.fileName}`);
+      notify(feedback.message, feedback.type);
     } catch {
       notify('Gagal mengunggah lampiran tugas.', 'error');
     }
@@ -247,9 +260,10 @@ export function StudentDashboard() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const uploaded = await uploadAssetFile(file, 'pkl-photos');
+      const uploaded = await uploadAssetFile(file, 'journals');
       setJournalForm((prev) => ({ ...prev, photo_url: uploaded.url }));
-      notify('Foto dokumentasi PKL siap disimpan.');
+      const feedback = formatUploadFeedback(uploaded, 'Foto dokumentasi PKL');
+      notify(feedback.message, feedback.type);
     } catch {
       notify('Gagal membaca foto dokumentasi.', 'error');
     }
@@ -325,19 +339,18 @@ export function StudentDashboard() {
             mentor?.full_name ?? '-'
           }`,
         ],
-        columns: ['No', 'Tanggal', 'Jam Kerja', 'Tempat PKL (DUDI)', 'Uraian Kegiatan Harian', 'Validasi'],
-        rows: filteredExportJournals.map((j, idx) => [
-          idx + 1,
-          formatDateId(j.journal_date),
-          `${j.work_start}–${j.work_end}`,
-          j.dudi_name,
-          j.activity,
-          j.status === 'approved'
-            ? 'Disetujui'
-            : j.status === 'revision'
-            ? 'Perlu Revisi'
-            : 'Menunggu',
-        ]),
+        columns: [...PKL_JOURNAL_PDF_COLUMNS],
+        rows: buildPklJournalPdfRows(filteredExportJournals, {
+          includeStudentHeader: false,
+        }),
+        columnStyles: {
+          0: { cellWidth: 9, halign: 'center' },
+          1: { cellWidth: 30 },
+          2: { cellWidth: 24 },
+          3: { cellWidth: 64 },
+          4: { cellWidth: 22, halign: 'center' },
+          5: { cellWidth: 33 },
+        },
         summaryText: `Total Entri Jurnal: ${filteredExportJournals.length} hari kegiatan (${
           filteredExportJournals.filter((j) => j.status === 'approved').length
         } Disetujui oleh Pembimbing).`,
@@ -407,8 +420,10 @@ export function StudentDashboard() {
                     Kelas Sedang Berlangsung · {liveMatch.schedule.start_time}–
                     {liveMatch.schedule.end_time} WIB
                   </span>
-                  <span className="text-slate-300">
-                    Toleransi hadir: {data.schoolSettings.late_tolerance_minutes} menit
+                  <span className="text-slate-300 font-mono tabular-nums">
+                    {liveMatch.session
+                      ? `Dibuka guru ${formatTimeWib(liveMatch.session.teacher_checkin_at)} · Batas tepat waktu ${data.schoolSettings.late_tolerance_minutes} mnt`
+                      : `Toleransi hadir: ${data.schoolSettings.late_tolerance_minutes} menit`}
                   </span>
                 </div>
 
@@ -429,29 +444,45 @@ export function StudentDashboard() {
 
                 {liveMatch.session ? (
                   <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => handleEnterLiveClass(liveMatch.session!.id)}
-                      className="min-h-[48px] px-6 py-3 rounded-xl bg-[#D97706] text-white text-sm font-bold hover:bg-[#B45309] transition-colors inline-flex items-center justify-center gap-2"
-                    >
-                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                      {data.studentAttendances.some(
-                        (a) =>
-                          a.session_id === liveMatch.session!.id &&
-                          a.student_id === currentUser.id
-                      )
-                        ? 'Masuk Kembali ke Ruang Belajar'
-                        : 'Masuk Kelas & Absen'}
-                    </button>
-                    <span className="text-xs text-slate-300">
-                      {data.studentAttendances.some(
-                        (a) =>
-                          a.session_id === liveMatch.session!.id &&
-                          a.student_id === currentUser.id
-                      )
-                        ? 'Kehadiran Anda untuk jam pelajaran ini sudah tercatat.'
-                        : 'Klik tombol di atas untuk mencatat absensi otomatis (Hadir / Terlambat) dan membuka materi.'}
-                    </span>
+                    {existingLiveAttendance ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenHistorySession(liveMatch.session!.id)}
+                          className="min-h-[48px] px-6 py-3 rounded-xl bg-[#1E3A8A] text-white text-sm font-bold hover:bg-[#1E3A8A]/90 transition-colors inline-flex items-center justify-center gap-2"
+                        >
+                          <CheckCircle2 className="w-4 h-4 text-[#F59E0B]" aria-hidden="true" />
+                          Buka Ruang Belajar (Sudah Absen)
+                        </button>
+                        <span className="text-xs text-slate-300 font-mono tabular-nums">
+                          Tercatat (1x/sesi):{' '}
+                          <strong
+                            className={
+                              existingLiveAttendance.status === 'terlambat'
+                                ? 'text-amber-300'
+                                : 'text-emerald-300'
+                            }
+                          >
+                            {existingLiveAttendance.status.toUpperCase()}
+                          </strong>{' '}
+                          pada {formatTimeWib(existingLiveAttendance.checkin_at)}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleEnterLiveClass(liveMatch.session!.id)}
+                          className="min-h-[48px] px-6 py-3 rounded-xl bg-[#D97706] text-white text-sm font-bold hover:bg-[#B45309] transition-colors inline-flex items-center justify-center gap-2"
+                        >
+                          <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                          Masuk Kelas &amp; Absen
+                        </button>
+                        <span className="text-xs text-slate-300">
+                          Absen hanya 1x per sesi. Lebih dari {data.schoolSettings.late_tolerance_minutes} menit sejak sesi dibuka guru otomatis tercatat Terlambat.
+                        </span>
+                      </>
+                    )}
                   </div>
                 ) : (
                   <p className="text-xs text-amber-300">
@@ -460,9 +491,9 @@ export function StudentDashboard() {
                 )}
               </div>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-3">
                 <div className="text-xs font-semibold text-slate-400">
-                  Di Luar Jam Pelajaran Aktif
+                  Di Luar Jam Pelajaran Aktif ({wib.dayName}, {wib.hhmm} WIB)
                 </div>
                 <h3 className="text-lg font-bold text-white">
                   Belum Ada Kelas Daring yang Berlangsung Saat Ini
@@ -470,6 +501,16 @@ export function StudentDashboard() {
                 <p className="text-xs sm:text-sm text-slate-300">
                   Anda tetap dapat membaca ulang materi pada riwayat kelas sebelumnya atau mengisi Jurnal Harian PKL di tempat DUDI.
                 </p>
+                {canSimulateTime && (
+                  <button
+                    type="button"
+                    onClick={() => setSimOpen(true)}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-xs font-semibold text-[#F59E0B] hover:bg-slate-800 transition-colors"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                    {simulatedWib ? 'Ubah Simulasi Jam/Hari WIB' : 'Uji dengan Simulasi Jam/Hari WIB'}
+                  </button>
+                )}
               </div>
             )}
           </section>
@@ -1064,36 +1105,39 @@ export function StudentDashboard() {
                 <thead>
                   <tr className="border-b border-violet-100 bg-[#F6F4FB]/70 text-xs font-semibold text-slate-600">
                     <th className="py-3 px-4 w-12">No</th>
-                    <th className="py-3 px-4">Tanggal &amp; Jam</th>
-                    <th className="py-3 px-4">Tempat PKL</th>
-                    <th className="py-3 px-4">Uraian Kegiatan</th>
-                    <th className="py-3 px-4 text-right">Status</th>
+                    <th className="py-3 px-4">Hari/Tanggal</th>
+                    <th className="py-3 px-4">Jam Kerja</th>
+                    <th className="py-3 px-4">Uraian Kegiatan di DUDI</th>
+                    <th className="py-3 px-4">Status Validasi</th>
+                    <th className="py-3 px-4">Paraf/Catatan Pembimbing</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-violet-100/70 text-sm">
                   {filteredExportJournals.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-10 text-center text-slate-500 text-xs">
+                      <td colSpan={6} className="py-10 text-center text-slate-500 text-xs">
                         Belum ada entri jurnal pada periode yang dipilih.
                       </td>
                     </tr>
                   ) : (
                     filteredExportJournals.map((j, idx) => (
-                      <tr key={j.id} className="hover:bg-[#F6F4FB]/40">
+                      <tr key={j.id} className="hover:bg-[#F6F4FB]/40 align-top">
                         <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-500">
                           {idx + 1}
                         </td>
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          <div className="font-medium text-[#0F172A]">
-                            {formatDateId(j.journal_date)}
-                          </div>
-                          <div className="text-xs font-mono tabular-nums text-slate-500">
-                            {j.work_start}–{j.work_end} WIB
-                          </div>
+                        <td className="py-3 px-4 whitespace-nowrap font-medium text-[#0F172A]">
+                          {formatDayDateId(j.journal_date)}
                         </td>
-                        <td className="py-3 px-4 text-slate-700">{j.dudi_name}</td>
-                        <td className="py-3 px-4 text-slate-700 max-w-md">{j.activity}</td>
-                        <td className="py-3 px-4 text-right text-xs font-semibold whitespace-nowrap">
+                        <td className="py-3 px-4 whitespace-nowrap font-mono tabular-nums text-xs text-slate-600">
+                          {j.work_start}–{j.work_end} WIB
+                        </td>
+                        <td className="py-3 px-4 text-slate-700 max-w-md space-y-0.5">
+                          <div className="text-xs font-semibold text-[#1E3A8A]">
+                            {j.dudi_name}
+                          </div>
+                          <div>{j.activity}</div>
+                        </td>
+                        <td className="py-3 px-4 text-xs font-semibold whitespace-nowrap">
                           <span
                             className={
                               j.status === 'approved'
@@ -1110,6 +1154,9 @@ export function StudentDashboard() {
                               : 'Menunggu'}
                           </span>
                         </td>
+                        <td className="py-3 px-4 text-xs text-slate-600 whitespace-pre-line max-w-xs">
+                          {formatMentorParafAndNote(j.status, j.mentor_note)}
+                        </td>
                       </tr>
                     ))
                   )}
@@ -1119,6 +1166,7 @@ export function StudentDashboard() {
           </div>
         </div>
       )}
+      <WibSimulationModal open={simOpen} onClose={() => setSimOpen(false)} />
     </LayoutShell>
   );
 }

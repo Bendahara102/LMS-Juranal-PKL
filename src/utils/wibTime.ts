@@ -1,4 +1,9 @@
-import type { AttendanceStatus, PklJournal, ReportFilter } from '../types/lms';
+import type {
+  AttendanceStatus,
+  PklJournal,
+  ReportFilter,
+  StudentAttendance,
+} from '../types/lms';
 
 export const DAY_NAMES_ID: Record<number, string> = {
   1: 'Senin',
@@ -26,17 +31,39 @@ export const MONTH_NAMES_ID = [
 ];
 
 export interface WibNow {
-  dateStr: string; // YYYY-MM-DD
-  timeStr: string; // HH:MM:SS
-  hhmm: string; // HH:MM
+  dateStr: string; // YYYY-MM-DD in Asia/Jakarta
+  timeStr: string; // HH:MM:SS in Asia/Jakarta
+  hhmm: string; // HH:MM in Asia/Jakarta
   dayOfWeek: 1 | 2 | 3 | 4 | 5 | 6 | 7; // 1=Senin .. 7=Minggu
   dayName: string;
   formattedDate: string; // e.g., "Sabtu, 12 Desember 2026"
   minutesOfDay: number;
+  isoInstant: string; // Exact UTC ISO string corresponding to this instant
+}
+
+/**
+ * Parses a wall-clock date ("YYYY-MM-DD") and time ("HH:MM") strictly in
+ * Asia/Jakarta (WIB, UTC+7, no DST) into an exact UTC Date instant,
+ * completely independent of the user's browser timezone.
+ */
+export function parseWibDateTime(
+  dateStr: string,
+  hhmm: string,
+  seconds = 0
+): Date {
+  const cleanDate = dateStr.trim().slice(0, 10);
+  const cleanTime = hhmm.trim().slice(0, 5);
+  const ss = String(Math.max(0, Math.min(59, Math.floor(seconds)))).padStart(2, '0');
+  const parsed = new Date(`${cleanDate}T${cleanTime}:${ss}+07:00`);
+  if (Number.isNaN(parsed.getTime())) {
+    return new Date();
+  }
+  return parsed;
 }
 
 /**
  * Returns deterministic wall-clock date/time parts in Asia/Jakarta (WIB, UTC+7).
+ * Never uses local browser Date methods (getHours/getDay/getDate).
  */
 export function getWibNow(dateInput: Date = new Date()): WibNow {
   const formatter = new Intl.DateTimeFormat('en-CA', {
@@ -87,7 +114,21 @@ export function getWibNow(dateInput: Date = new Date()): WibNow {
     dayName,
     formattedDate: `${dayName}, ${dayNum} ${MONTH_NAMES_ID[monthIndex]} ${year}`,
     minutesOfDay: parseInt(hour, 10) * 60 + parseInt(minute, 10),
+    isoInstant: dateInput.toISOString(),
   };
+}
+
+/**
+ * Maps a target weekday (1=Senin .. 7=Minggu) to the corresponding calendar date
+ * in the same Monday-Sunday week as baseDateStr in WIB.
+ */
+export function getDateForDayOfWeekInWibWeek(
+  baseDateStr: string,
+  targetDayOfWeek: 1 | 2 | 3 | 4 | 5 | 6 | 7
+): string {
+  const baseWib = getWibNow(parseWibDateTime(baseDateStr, '12:00'));
+  const delta = targetDayOfWeek - baseWib.dayOfWeek;
+  return addDaysToDateStr(baseDateStr, delta);
 }
 
 export function timeToMinutes(hhmm: string): number {
@@ -118,8 +159,56 @@ export function isWithinScheduleWindow(
 }
 
 /**
- * Determines whether a student check-in is 'hadir' or 'terlambat'
- * relative to the schedule start time + toleranceMinutes in WIB.
+ * Strictly checks whether a schedule is currently active using Asia/Jakarta (WIB)
+ * day-of-week AND wall-clock time window.
+ */
+export function isScheduleActiveAtWib(
+  schedule: { day_of_week: number; start_time: string; end_time: string },
+  wib: Pick<WibNow, 'dayOfWeek' | 'hhmm'>
+): boolean {
+  if (schedule.day_of_week !== wib.dayOfWeek) return false;
+  return isWithinScheduleWindow(wib.hhmm, schedule.start_time, schedule.end_time);
+}
+
+/**
+ * Calculates elapsed whole minutes from when the teacher opened the session
+ * (`teacherCheckinAtIso`) to when the student checks in (`checkinIso`).
+ */
+export function getMinutesSinceSessionOpen(
+  checkinIso: string,
+  teacherCheckinAtIso: string
+): number {
+  const checkinMs = new Date(checkinIso).getTime();
+  const openMs = new Date(teacherCheckinAtIso).getTime();
+  if (Number.isNaN(checkinMs) || Number.isNaN(openMs)) return 0;
+  return Math.max(0, Math.floor((checkinMs - openMs) / 60000));
+}
+
+/**
+ * Classifies student check-in strictly relative to when the teacher opened the session:
+ * - If student checks in MORE than `toleranceMinutes` (default 15 minutes) after
+ *   `teacherCheckinAtIso`, status is automatically 'terlambat'.
+ * - Otherwise status is 'hadir'.
+ */
+export function computeAttendanceStatusFromSessionOpen(
+  checkinIso: string,
+  teacherCheckinAtIso: string,
+  toleranceMinutes = 15
+): 'hadir' | 'terlambat' {
+  const checkinMs = new Date(checkinIso).getTime();
+  const openMs = new Date(teacherCheckinAtIso).getTime();
+  if (Number.isNaN(checkinMs) || Number.isNaN(openMs)) {
+    return 'hadir';
+  }
+  const elapsedMs = checkinMs - openMs;
+  if (elapsedMs > toleranceMinutes * 60 * 1000) {
+    return 'terlambat';
+  }
+  return 'hadir';
+}
+
+/**
+ * Legacy helper kept for schedule-based comparison fallback.
  */
 export function computeAttendanceStatus(
   checkinIso: string,
@@ -132,6 +221,40 @@ export function computeAttendanceStatus(
     return 'hadir';
   }
   return 'terlambat';
+}
+
+/**
+ * Pure duplicate-prevention helper enforcing the unique (session_id, student_id)
+ * attendance constraint in client/demo state (mirroring PostgreSQL UNIQUE constraint).
+ */
+export function recordUniqueStudentAttendance(
+  attendances: StudentAttendance[],
+  candidate: StudentAttendance
+): {
+  inserted: boolean;
+  duplicate: boolean;
+  record: StudentAttendance;
+  attendances: StudentAttendance[];
+} {
+  const existing = attendances.find(
+    (a) =>
+      a.session_id === candidate.session_id &&
+      a.student_id === candidate.student_id
+  );
+  if (existing) {
+    return {
+      inserted: false,
+      duplicate: true,
+      record: existing,
+      attendances,
+    };
+  }
+  return {
+    inserted: true,
+    duplicate: false,
+    record: candidate,
+    attendances: [...attendances, candidate],
+  };
 }
 
 export function addDaysToDateStr(dateStr: string, days: number): string {
@@ -158,6 +281,13 @@ export function formatDateId(dateStr: string): string {
   const [y, m, d] = clean.split('-').map(Number);
   if (!y || !m || !d) return dateStr;
   return `${d} ${MONTH_NAMES_ID[m - 1] ?? ''} ${y}`;
+}
+
+export function formatDayDateId(dateStr: string): string {
+  if (!dateStr) return '-';
+  const clean = dateStr.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return formatDateId(dateStr);
+  return getWibNow(parseWibDateTime(clean, '12:00')).formattedDate;
 }
 
 export function formatTimeWib(isoStr: string): string {

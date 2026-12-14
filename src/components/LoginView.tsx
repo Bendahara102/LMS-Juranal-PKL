@@ -4,6 +4,7 @@ import { useLms } from '../context/LmsContext';
 import { SchoolLogo } from './SchoolLogo';
 import { formatDateId } from '../utils/wibTime';
 import { SupabaseSetupModal } from './SupabaseSetupModal';
+import { AppFooter } from './AppFooter';
 
 export function LoginView() {
   const { data, connectionStatus, loginDemoAsRole, loginWithEmail } = useLms();
@@ -225,6 +226,7 @@ export function LoginView() {
               {submitting ? 'Memproses...' : 'Masuk Portal'}
             </button>
           </form>
+          <AppFooter className="mt-4 rounded-xl border border-violet-200/70" />
         </div>
       </main>
 

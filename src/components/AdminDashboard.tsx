@@ -8,6 +8,7 @@ import {
   Plus,
   RotateCcw,
   Settings,
+  SlidersHorizontal,
   Trash2,
   Upload,
   Users,
@@ -16,6 +17,7 @@ import { useLms } from '../context/LmsContext';
 import { LayoutShell, type NavItem } from './LayoutShell';
 import { ReportsPanel } from './ReportsPanel';
 import { SupabaseSetupModal } from './SupabaseSetupModal';
+import { WibSimulationModal } from './WibSimulationModal';
 import { SchoolLogo } from './SchoolLogo';
 import { AVAILABLE_CLASSES } from '../data/demoSeed';
 import type { Jurusan, UserRole } from '../types/lms';
@@ -24,9 +26,8 @@ import {
   DAY_NAMES_ID,
   formatDateId,
   formatTimeWib,
-  getWibNow,
 } from '../utils/wibTime';
-import { uploadAssetFile } from '../lib/supabaseClient';
+import { formatUploadFeedback, uploadAssetFile } from '../lib/supabaseClient';
 
 const ADMIN_NAV: NavItem[] = [
   { id: 'overview', label: 'Ringkasan Global', icon: LayoutDashboard },
@@ -39,6 +40,8 @@ const ADMIN_NAV: NavItem[] = [
 export function AdminDashboard() {
   const {
     data,
+    wibNow,
+    simulatedWib,
     addProfile,
     deleteProfile,
     addDudiPartner,
@@ -54,6 +57,7 @@ export function AdminDashboard() {
 
   const [activeTab, setActiveTab] = useState('overview');
   const [setupOpen, setSetupOpen] = useState(false);
+  const [simOpen, setSimOpen] = useState(false);
 
   // User filter & creation state
   const [userRoleFilter, setUserRoleFilter] = useState<'all' | UserRole>('all');
@@ -229,9 +233,10 @@ export function AdminDashboard() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const uploaded = await uploadAssetFile(file, 'lms-materials');
+      const uploaded = await uploadAssetFile(file, 'branding');
       setSettingsForm((prev) => ({ ...prev, logo_url: uploaded.url }));
-      notify('Logo sekolah siap disimpan.');
+      const feedback = formatUploadFeedback(uploaded, 'Logo sekolah');
+      notify(feedback.message, feedback.type);
     } catch {
       notify('Gagal membaca file gambar logo.', 'error');
     }
@@ -281,7 +286,8 @@ export function AdminDashboard() {
           <div className="bg-[#0F172A] text-white rounded-2xl p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
             <div className="space-y-1.5">
               <p className="text-xs font-medium text-[#F59E0B]">
-                Monitoring Pelaksanaan KBM Daring &amp; PKL 3 Bulan · {getWibNow().formattedDate}
+                Monitoring Pelaksanaan KBM Daring &amp; PKL 3 Bulan · {wibNow.formattedDate} ·{' '}
+                {wibNow.hhmm} WIB {simulatedWib ? '(Simulasi)' : ''}
               </p>
               <h2 className="text-xl sm:text-2xl font-bold tracking-tight">
                 {data.schoolSettings.school_name}
@@ -299,6 +305,14 @@ export function AdminDashboard() {
                 className="px-4 py-2.5 rounded-xl bg-[#D97706] text-white text-xs font-semibold hover:bg-[#B45309] transition-colors whitespace-nowrap"
               >
                 Buka Rekap &amp; Export PDF/Excel
+              </button>
+              <button
+                type="button"
+                onClick={() => setSimOpen(true)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-slate-100 text-xs font-semibold hover:bg-slate-800 transition-colors whitespace-nowrap"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#F59E0B]" aria-hidden="true" />
+                Simulasi Jam/Hari WIB
               </button>
               <button
                 type="button"
@@ -1302,6 +1316,7 @@ export function AdminDashboard() {
       )}
 
       <SupabaseSetupModal open={setupOpen} onClose={() => setSetupOpen(false)} />
+      <WibSimulationModal open={simOpen} onClose={() => setSimOpen(false)} />
     </LayoutShell>
   );
 }
